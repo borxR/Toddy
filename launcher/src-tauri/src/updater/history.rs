@@ -15,7 +15,7 @@ fn rollback_version(tag: &str) -> Result<SemVer> {
     ensure!(
         version >= parse_semver(FIRST_PAIRED_BUILD).unwrap()
             && version < parse_semver(CURRENT_VERSION).context("Invalid launcher version")?,
-        "Choose an older VODKA release from v{FIRST_PAIRED_BUILD} onward"
+        "Choose an older Toddy release from v{FIRST_PAIRED_BUILD} onward"
     );
     Ok(version)
 }
@@ -128,11 +128,7 @@ pub(super) fn release(source: Source, tag: Option<&str>) -> Result<UpdateInfo> {
 
 pub(super) fn rollback(tag: &str) -> Result<UpdateInfo> {
     rollback_version(tag)?;
-    release(Source::GitHub, Some(tag)).or_else(|github| {
-        release(Source::Mirror, Some(tag)).map_err(|mirror| {
-            anyhow!("Could not verify {tag}. GitHub: {github:#}. Mirror: {mirror:#}")
-        })
-    })
+    release(Source::GitHub, Some(tag))
 }
 
 fn eligible(source: Source, releases: Vec<GitHubRelease>) -> Vec<UpdateInfo> {
@@ -148,29 +144,22 @@ fn eligible(source: Source, releases: Vec<GitHubRelease>) -> Vec<UpdateInfo> {
 }
 
 fn list(source: Source) -> Result<Vec<UpdateInfo>> {
-    let suffix = match source {
-        Source::GitHub => "?per_page=100",
-        Source::Mirror => "?limit=100",
-    };
+    let suffix = "?per_page=100";
     Ok(eligible(source, fetch(source, suffix)?))
 }
 
 pub fn previous_releases() -> Result<Vec<UpdateInfo>> {
-    list(Source::GitHub).or_else(|github| {
-        list(Source::Mirror).map_err(|mirror| {
-            anyhow!("Could not list releases. GitHub: {github:#}. Mirror: {mirror:#}")
-        })
-    })
+    list(Source::GitHub)
 }
 
 // The checksum authenticates the ZIP against the release metadata. Check the
 // actual payload as well to catch mislabelled or mixed release artifacts.
 fn build_stamp(exe: &[u8]) -> Result<&[u8]> {
-    ensure!(exe.starts_with(b"MZ"), "Not a VODKA executable");
+    ensure!(exe.starts_with(b"MZ"), "Not a Toddy executable");
     let mut stamp = None;
-    for (offset, _) in exe.iter().enumerate().filter(|(_, b)| **b == b'V') {
+    for (offset, _) in exe.iter().enumerate().filter(|(_, b)| **b == b'T') {
         let Some(id) = exe[offset..]
-            .strip_prefix(b"VODKA-BUILD-ID:")
+            .strip_prefix(b"TODDY-BUILD-ID:")
             .and_then(|tail| tail.get(..28))
         else {
             continue;
@@ -182,12 +171,12 @@ fn build_stamp(exe: &[u8]) -> Result<&[u8]> {
         {
             ensure!(
                 stamp.is_none_or(|prev| prev == id),
-                "Conflicting VODKA build IDs"
+                "Conflicting Toddy build IDs"
             );
             stamp = Some(id);
         }
     }
-    stamp.context("Missing VODKA build ID")
+    stamp.context("Missing Toddy build ID")
 }
 
 // A suffix alone does not prove this is a self-update artifact. The runner
@@ -286,25 +275,22 @@ mod tests {
     }
 
     #[test]
-    fn mirror_must_match_requested_tag_and_all_urls() {
-        let mirror = Source::Mirror;
+    fn release_must_match_requested_tag_and_all_urls() {
+        let source = Source::GitHub;
         let tag = "v0.5.0";
-        assert!(info(mirror, fixture(mirror, tag), Some(tag)).is_ok());
-        assert!(info(mirror, fixture(mirror, tag), Some("v0.5.1")).is_err());
-        let mut bad = fixture(mirror, tag);
-        bad.assets[1].browser_download_url = fixture(Source::GitHub, tag)
-            .assets
-            .remove(1)
-            .browser_download_url;
-        assert!(info(mirror, bad, Some(tag)).is_err());
-        let mut dup = fixture(mirror, tag);
-        dup.assets.push(fixture(mirror, tag).assets.remove(0));
-        assert!(info(mirror, dup, Some(tag)).is_err());
+        assert!(info(source, fixture(source, tag), Some(tag)).is_ok());
+        assert!(info(source, fixture(source, tag), Some("v0.5.1")).is_err());
+        let mut bad = fixture(source, tag);
+        bad.assets[1].browser_download_url = "https://github.com/other/project".into();
+        assert!(info(source, bad, Some(tag)).is_err());
+        let mut dup = fixture(source, tag);
+        dup.assets.push(fixture(source, tag).assets.remove(0));
+        assert!(info(source, dup, Some(tag)).is_err());
     }
 
     #[test]
     fn launcher_must_match_tag_and_core_stamp() {
-        let core = b"MZ...VODKA-BUILD-ID:123456789abc-20261212000000;";
+        let core = b"MZ...TODDY-BUILD-ID:123456789abc-20261212000000;";
         let mut exe = core.to_vec();
         for c in "VS_VERSION_INFO\0\0".encode_utf16() {
             exe.extend(c.to_le_bytes());
@@ -316,7 +302,7 @@ mod tests {
         assert!(verify_pair("v0.5.1", core, &exe).is_err());
         exe[20] = b'f';
         assert!(verify_pair("v0.5.0", core, &exe).is_err());
-        assert!(build_stamp(b"MZ...VODKA-BUILD-ID:dev;").is_err());
+        assert!(build_stamp(b"MZ...TODDY-BUILD-ID:dev;").is_err());
     }
 
     #[test]
@@ -324,7 +310,7 @@ mod tests {
         for nullable in [false, true] {
             let mut json = serde_json::json!({
                 "tag_name":"v0.5.0", "draft":false, "prerelease":false,
-                "html_url":"https://github.com/skuza-oss/vodka/releases/tag/v0.5.0"
+                "html_url":"https://github.com/borxR/Toddy/releases/tag/v0.5.0"
             });
             if nullable {
                 json["name"] = serde_json::Value::Null;
@@ -339,9 +325,10 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "Live read-only request to both release hosts"]
-    fn official_history_and_mirror_tags_are_usable() {
-        for source in [Source::GitHub, Source::Mirror] {
+    #[ignore = "Live read-only request to GitHub"]
+    fn official_history_is_usable() {
+        let source = Source::GitHub;
+        {
             let history = list(source).unwrap();
             let first = history.first().expect("no eligible versions");
             let tag = format!("v{}", first.latest_version);
