@@ -10,39 +10,45 @@ Toddy targets smoother frame delivery on the **Series X profile**. It reduces re
 
 ## Performance vs Vodka v0.7.1
 
-On a **Ryzen 7 5700X3D**, Toddy cut the median time to detile a 64×64 mip tail by **88.0%** and to perform 100,000 pipeline history lookups by **43.1%**. The 1080p copies stayed within 1.2% of the baseline. **128×128 linear detiling regressed** in all three runs, taking 2.86× as long overall.
+On a **Ryzen 7 5700X3D**, the 128×128 linear detile at a 16-byte page offset took **17.446 µs before the fix and 1.294 µs after it** (92.6% less time). Both Toddy versions used the same memory addresses. This comparison isolates the slow case. The table below compares the fixed build with stock Vodka.
+
+**Correction.** The earlier +186.3% result used different output buffers for each build. Allocation alignment affected the comparison. The new test shares buffers, controls page offsets and reports the 128×128 detile at four placements. For packed slices up to 64 KiB, Toddy now keeps the row loop when the destination starts 1–31 bytes ahead of the source modulo 4096. Other eligible slices still use one bulk copy.
 
 These CPU microbenchmarks measure texture conversion and pipeline bookkeeping in isolation. **Gameplay FPS, frame pacing, VRAM use and input latency remain unmeasured in a matched comparison.** The percentages below cannot be applied to a whole frame.
 
 | Workload | Vodka v0.7.1 | Toddy | Time change ↓ |
 | --- | ---: | ---: | ---: |
-| 64×64 linear · tile | 357.1 ns | 174.8 ns | -51.0% |
-| 64×64 linear · detile | 372.1 ns | 227.2 ns | -38.9% |
-| 128×128 linear · tile | 1.402 µs | 1.091 µs | -22.2% |
-| 128×128 linear · detile | 1.657 µs | 4.743 µs | +186.3% |
-| 1920×1080 linear · tile | 157.527 µs | 159.470 µs | +1.2% |
-| 1920×1080 linear · detile | 158.833 µs | 158.102 µs | -0.5% |
-| 64×64 mip tail · tile | 15.470 µs | 3.303 µs | -78.6% |
-| 64×64 mip tail · detile | 14.479 µs | 1.736 µs | -88.0% |
-| 100k pipeline history probes | 29.45 ms | 16.76 ms | -43.1% |
-| 100k quad keys | 23.78 ms | 13.80 ms | -42.0% |
+| 64×64 linear · tile | 301.7 ns | 162.8 ns | -46.1% |
+| 64×64 linear · detile | 328.0 ns | 165.9 ns | -49.4% |
+| 128×128 linear · tile | 1.090 µs | 1.085 µs | -0.5% |
+| 128×128 linear · detile | 1.087 µs | 1.080 µs | -0.6% |
+| 128×128 linear · detile · 16B | 1.311 µs | 1.311 µs | +0.0% |
+| 128×128 linear · detile · 32B | 1.075 µs | 1.079 µs | +0.3% |
+| 128×128 linear · detile · 48B | 1.203 µs | 1.155 µs | -4.0% |
+| 1920×1080 linear · tile | 155.987 µs | 156.127 µs | +0.1% |
+| 1920×1080 linear · detile | 162.483 µs | 162.307 µs | -0.1% |
+| 64×64 mip tail · tile | 14.145 µs | 2.925 µs | -79.3% |
+| 64×64 mip tail · detile | 12.659 µs | 2.127 µs | -83.2% |
+| 100k pipeline history probes | 29.08 ms | 16.27 ms | -44.0% |
+| 100k quad keys | 23.05 ms | 13.65 ms | -40.8% |
 
 Lower times are better. A negative change means less time spent. Each percentage compares the unrounded medians using `(Toddy / Vodka − 1) × 100`.
 
 <details>
 <summary>Method, raw data and reproduction steps</summary>
 
-**Test system** — AMD Ryzen 7 5700X3D, Windows 11 Pro, Rust 1.98.1, release mode with x86-64-v3. Tested December 14, 2026.
+**Test system** — AMD Ryzen 7 5700X3D, Windows 11 Pro, Rust 1.98.1, release mode targeting Zen 3. Tested December 14, 2026.
 
-The [benchmark](benchmark.py) compiles the texture modules and pipeline helpers from [Vodka 0585b40](https://github.com/skuza-oss/vodka/commit/0585b4086b34ce767e0e2e16274ddab240ceba9a) and [Toddy 3eb9fdd](https://github.com/borxR/Toddy/commit/3eb9fdd617cb6aa40196ac714ed869315e4cb7ae) into one executable. It checks output equality before timing, reuses buffers and alternates execution order. Each of three runs discards four warm-up rounds and records 20 paired rounds per workload. The table reports the median of 60 batch-average times per version. [Download all 600 paired samples](benchmark-results.csv).
+The [benchmark](benchmark.py) compiles the texture modules and pipeline helpers from [Vodka 0585b40](https://github.com/skuza-oss/vodka/commit/0585b4086b34ce767e0e2e16274ddab240ceba9a) and [Toddy 3cc11c8](https://github.com/borxR/Toddy/commit/3cc11c831f00261e0ac9384831e4b81b195fceb7) into one executable. It checks output equality before timing, reuses buffers and alternates execution order. Each of three runs discards four warm-up rounds and records 20 paired rounds per workload. The table reports the median of 60 batch-average times per version. [Download all 840 paired samples](benchmark-results.csv).
 
+- The baseline is stock Vodka except for the separate `previous_vs_fixed_16B` case, which uses [pre-fix Toddy](https://github.com/borxR/Toddy/commit/3eb9fdd617cb6aa40196ac714ed869315e4cb7ae). Texture buffers begin on 4 KiB boundaries unless a destination offset is shown.
 - Textures use four bytes per texel. Tile converts rows to texture storage and detile reverses the operation. The mip-tail test uses level 6 of a 4096×4096 texture with 13 levels and the `SW_64KB_S` layout. Each time covers only that 64×64 level.
 - Pipeline tests time a whole batch of 100,000 synthetic 32-character keys. The history test preloads every 20th variant key and every 17th base key into separate sets.
 - Run from a full clone with Python 3.10+, Git, Rust and the Windows build tools. Fetch dependencies once before the offline benchmark. Each invocation produces one run.
 
 ```powershell
 cargo fetch --locked
-$env:RUSTFLAGS = "-C target-cpu=x86-64-v3"
+$env:RUSTFLAGS = "-C target-cpu=znver3"
 1..3 | ForEach-Object { python benchmark.py > "run$_.csv" }
 ```
 
