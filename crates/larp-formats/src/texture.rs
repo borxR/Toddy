@@ -861,7 +861,16 @@ impl Layout {
                 let base = u64::from(s) * self.slice_size + m.offset;
                 // Only join rows when both sides are tightly packed. Keep the
                 // usual row copies for large surfaces and never cross a depth gap.
-                if m.pitch == m.width && row_pitch == bytes && slice_len <= 64 * 1024 {
+                if m.pitch == m.width
+                    && row_pitch == bytes
+                    && slice_len <= 64 * 1024
+                    && !linear_copy_alias::<DETILE>(
+                        src.as_ptr() as usize,
+                        dst.as_ptr() as usize,
+                        base as usize,
+                        z as usize * depth_pitch,
+                    )
+                {
                     copy_run::<DETILE>(
                         src,
                         dst,
@@ -1065,6 +1074,22 @@ struct BlockCopy<'a> {
     elem_bytes: usize,
     z_off: usize,
     table: &'a SwizzleTable,
+}
+
+// On Zen 3, a long forward copy can stall when its destination starts
+// 1..31 bytes ahead of the source modulo 4 KiB. Use the existing row
+// loop for that case. Only the low address bits matter, even across a
+// page boundary. Include both slice offsets before comparing addresses.
+#[inline]
+fn linear_copy_alias<const DETILE: bool>(
+    src: usize,
+    dst: usize,
+    tiled: usize,
+    linear: usize,
+) -> bool {
+    let (from, to) = if DETILE { (tiled, linear) } else { (linear, tiled) };
+    let delta = dst.wrapping_add(to).wrapping_sub(src.wrapping_add(from)) & 4095;
+    (1..32).contains(&delta)
 }
 
 fn copy_run<const DETILE: bool>(
@@ -1562,6 +1587,44 @@ impl Texture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linear_copy_alias_uses_direction_and_slice_offsets() {
+        for delta in [0, 1, 16, 31, 32, 48, 4095] {
+            let slow = (1..32).contains(&delta);
+            assert_eq!(linear_copy_alias::<true>(4090, 8186 + delta, 0, 0), slow);
+            assert_eq!(linear_copy_alias::<false>(8192, 4096, delta, 0), slow);
+            assert_eq!(linear_copy_alias::<true>(8192, 4096, 0, delta), slow);
+        }
+        assert!(!linear_copy_alias::<false>(8192, 4096, 0, 16));
+        assert!(!linear_copy_alias::<true>(8192, 4096, 16, 0));
+    }
+
+    #[test]
+    fn linear_64k_copies_match_at_page_alias_boundaries() {
+        let layout = Layout::new(&desc(
+            Dimension::Tex2d, [128, 128, 1], 1, 4, 1, Swizzle::LINEAR,
+        )).unwrap();
+        let len = 128 * 128 * 4;
+        let mut input = vec![0; len];
+        fill_pattern(&mut input, 123);
+        let mut storage = vec![0xa5; len + 4096];
+        for delta in [0, 1, 16, 31, 32, 48, 4095] {
+            let start = (input.as_ptr() as usize + delta)
+                .wrapping_sub(storage.as_ptr() as usize) & 4095;
+            for detile in [true, false] {
+                storage.fill(0xa5);
+                let output = &mut storage[start..start + len];
+                if detile {
+                    layout.detile(&input, 0, 0, output, 512, 0).unwrap();
+                } else {
+                    layout.tile(output, 0, 0, &input, 512, 0).unwrap();
+                }
+                assert_eq!(output, &input[..]);
+                assert!(storage[..start].iter().chain(&storage[start + len..]).all(|&v| v == 0xa5));
+            }
+        }
+    }
 
     #[test]
     fn linear_copies_respect_row_and_depth_padding_at_the_batch_limit() {
