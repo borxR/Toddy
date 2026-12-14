@@ -1,4 +1,10 @@
 export default {
+  "5x": "5×",
+  "6x": "6×",
+  "With Reflex 2 Frame Warp on, draws each frame slightly ahead of your camera turn. Higher is stronger; Off leaves the warp alone.": "Com Reflex 2 Frame Warp ativo, cada quadro antecipa levemente a rotação da câmera. Valores maiores aumentam a antecipação. Desativar esta opção remove apenas a antecipação.",
+  "Frame Warp draw ahead (Experimental)": "Frame Warp · Renderização antecipada (experimental)",
+  "Frame Warp reach (Experimental)": "Frame Warp · Alcance (experimental)",
+  "Frame Warp with truekeys (Experimental)": "Frame Warp · com truekeys (experimental)",
   "Automatic controller layout": "Layout automático do controle",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Adapta os comandos do teclado a pé ao layout do controle no jogo. Desative para usar diretamente as teclas que você atribuiu.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "As atribuições de teclas foram alteradas no disco. Sua alteração não foi salva. Recarregue as atribuições e tente novamente.",

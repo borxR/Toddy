@@ -1,5 +1,11 @@
 // English keys are also the fallback strings used by the launcher.
 export default {
+  "5x": "5×",
+  "6x": "6×",
+  "With Reflex 2 Frame Warp on, draws each frame slightly ahead of your camera turn. Higher is stronger; Off leaves the warp alone.": "При включённом Reflex 2 Frame Warp каждый кадр немного опережает поворот камеры. Чем выше значение, тем больше опережение. Отключается только опережение.",
+  "Frame Warp draw ahead (Experimental)": "Frame Warp · Отрисовка с опережением (экспериментально)",
+  "Frame Warp reach (Experimental)": "Frame Warp · Диапазон (экспериментально)",
+  "Frame Warp with truekeys (Experimental)": "Frame Warp · с truekeys (экспериментально)",
   "Automatic controller layout": "Автоматическая раскладка геймпада",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Подстраивает клавиши при передвижении пешком под раскладку геймпада в игре. Отключите, чтобы использовать свои назначения напрямую.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Назначения клавиш на диске изменились. Ваша правка не сохранена. Загрузите назначения заново и повторите попытку.",

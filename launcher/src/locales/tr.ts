@@ -1,4 +1,10 @@
 export default {
+  "5x": "5×",
+  "6x": "6×",
+  "With Reflex 2 Frame Warp on, draws each frame slightly ahead of your camera turn. Higher is stronger; Off leaves the warp alone.": "Reflex 2 Frame Warp açıkken her kare kamera dönüşünün biraz ilerisinde çizilir. Yüksek değerler öncülüğü artırır. Kapatmak yalnızca önden çizimi devre dışı bırakır.",
+  "Frame Warp draw ahead (Experimental)": "Frame Warp · Önden çizim (deneysel)",
+  "Frame Warp reach (Experimental)": "Frame Warp · Düzeltme aralığı (deneysel)",
+  "Frame Warp with truekeys (Experimental)": "Frame Warp · truekeys ile (deneysel)",
   "Automatic controller layout": "Otomatik kontrolcü düzeni",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Yaya klavye kontrollerini oyundaki kontrolcü düzenine uyarlar. Kendi tuş atamalarınızı doğrudan kullanmak için kapatın.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Diskteki tuş atamaları değişti. Düzenlemeniz kaydedilmedi. Atamaları yeniden yükleyip tekrar deneyin.",

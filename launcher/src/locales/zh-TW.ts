@@ -1,6 +1,12 @@
 // Traditional Chinese launcher translations.
 // Adapted from the Simplified Chinese catalog with OpenCC and Taiwan-specific wording.
 export default {
+  "5x": "5×",
+  "6x": "6×",
+  "With Reflex 2 Frame Warp on, draws each frame slightly ahead of your camera turn. Higher is stronger; Off leaves the warp alone.": "啟用 Reflex 2 Frame Warp 後，每個畫格會稍微提前預測鏡頭轉動。數值越高，提前量越大。關閉此項只會停用提前算繪。",
+  "Frame Warp draw ahead (Experimental)": "Frame Warp · 提前算繪 (實驗性)",
+  "Frame Warp reach (Experimental)": "Frame Warp · 校正範圍 (實驗性)",
+  "Frame Warp with truekeys (Experimental)": "Frame Warp · 搭配 truekeys 使用 (實驗性)",
   "Automatic controller layout": "自動套用控制器配置",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "讓步行時的鍵盤操作符合遊戲中的控制器配置。關閉後將直接使用你設定的按鍵綁定。",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "磁碟上的按鍵綁定已變更。你的修改尚未儲存。請重新載入後再試。",
