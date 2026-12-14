@@ -6,7 +6,7 @@ Toddy targets smoother frame delivery on the **Series X profile**. It reduces re
 
 [Changes from Vodka](#what-changed-from-vodka-v071) · [Build on Windows](#build-on-windows) · [Benchmark results](#performance-vs-vodka-v071) · [Report an issue](https://github.com/borxR/Toddy/issues)
 
-> **Source build.** Supply your own legally obtained game files. This repository contains no game data, saves or proprietary runtime DLLs. Toddy is independent of the game's developer and publisher.
+> **[Download Toddy for Windows](https://github.com/borxR/Toddy/releases/latest)** · Choose **Toddy-win64.zip** for standard x64 or **Toddy-Zen3.zip** for a Zen 3 CPU. Verify the download against **SHA256SUMS.txt** before extracting. Supply your own legally obtained game files. This repository contains no game data, saves or proprietary runtime DLLs. Toddy is independent of the game's developer and publisher.
 
 ## Performance vs Vodka v0.7.1
 
@@ -82,10 +82,10 @@ cd Toddy
 .\scripts\build-release.ps1 -SkipInstaller
 ```
 
-1. Extract the portable ZIP from `dist` to a separate writable directory. Keep `vodka.exe`, `vodka-launcher.exe` and `shader-replace` together. The executable names are inherited for compatibility.
-2. For isolated launcher settings, create an empty `vodka-portable.txt` beside the launcher before first use. Back up existing saves and settings.
-3. Open `vodka-launcher.exe`, select your game folder and install the required components under **Runtimes**. Prepare shaders before measuring gameplay.
-4. Update Toddy by rebuilding from this repository. The inherited launcher's update and rollback options target Vodka releases and may replace your Toddy build.
+1. Extract the portable ZIP from `dist` to a separate writable directory. Keep `Toddy.exe`, `Toddy-Launcher.exe` and `shader-replace` together.
+2. For isolated launcher settings, create an empty `Toddy-portable.txt` beside the launcher before first use. Back up existing saves and settings.
+3. Open `Toddy-Launcher.exe`, select your game folder and install the required components under **Runtimes**. Prepare shaders before measuring gameplay.
+4. The launcher checks Toddy releases on GitHub. Automatic updates install the standard Windows build. To keep Zen 3 tuning, use the Zen 3 ZIP for each update.
 
 See the [original Vodka guide](VODKA-README.md) for controller setup, troubleshooting and upstream credits. Its release downloads, benchmarks and support channels refer to Vodka.
 
