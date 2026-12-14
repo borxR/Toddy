@@ -2515,8 +2515,8 @@ fn mark_fields(dirty: &std::sync::atomic::AtomicU16, bits: u16) {
 /// it (`crate::allocators`).
 pub(crate) struct HostList {
     pub(crate) list: ID3D12GraphicsCommandList,
-    /// The same list as `ID3D12GraphicsCommandList7`, for its `Barrier`
-    /// (`crate::barriers`): cast once when the list is made.
+    /// Queried once at construction. Use this for Barrier and inherited
+    /// recording methods instead of querying earlier list versions again.
     pub(crate) list7: ID3D12GraphicsCommandList7,
     /// True when this host list is backed by a `D3D12_COMMAND_LIST_TYPE_COMPUTE`
     /// allocator (`LARP_ASYNC_COMPUTE=1`).
@@ -8714,12 +8714,17 @@ impl Host {
         let mut gpu_holds = Vec::new();
         // Pre-resolve every op's texture index once in O(1) so wave-batched
         // barriers can run without re-hashing or re-allocating.
+        #[derive(Clone, Copy)]
         enum ResolvedOp {
             Upload { op_idx: usize, into: usize },
             GpuUpload { op_idx: usize, into: usize },
             Copy { op_idx: usize, from: usize, into: usize },
         }
-        let mut resolved: Vec<ResolvedOp> = Vec::with_capacity(ops.len());
+        // Visibility-only batches still need final transitions, but no copy scratch.
+        let mut resolved = Vec::new();
+        if ops.iter().any(|op| !matches!(op, Op::Shows { .. })) {
+            resolved.reserve(ops.len());
+        }
         for (op_idx, op) in ops.iter().enumerate() {
             match op {
                 Op::Upload { into, buffer, .. } => {
@@ -8755,13 +8760,15 @@ impl Host {
         let sent = unsafe {
             (|| -> windows::core::Result<()> {
                 let mut barriers = Vec::new();
-                let mut wave_state: Vec<Option<D3D12_RESOURCE_STATES>> = vec![None; seen.len()];
+                let states = if resolved.is_empty() { 0 } else { seen.len() };
+                let mut wave_state: Vec<Option<D3D12_RESOURCE_STATES>> = vec![None; states];
                 let mut wave_touched: Vec<usize> = Vec::new();
-                let mut wave_ops: Vec<ResolvedOp> = Vec::new();
+                // Each wave is a contiguous range of resolved operations.
+                let mut wave_start = 0;
                 let flush_wave = |seen: &mut [Seen],
                                   wave_state: &mut [Option<D3D12_RESOURCE_STATES>],
                                   wave_touched: &mut Vec<usize>,
-                                  wave_ops: &mut Vec<ResolvedOp>,
+                                  wave_ops: &[ResolvedOp],
                                   barriers: &mut Vec<D3D12_RESOURCE_BARRIER>| {
                     if wave_ops.is_empty() {
                         return;
@@ -8775,7 +8782,7 @@ impl Host {
                         list.ResourceBarrier(barriers);
                         barriers.clear();
                     }
-                    for rop in wave_ops.drain(..) {
+                    for &rop in wave_ops {
                         match rop {
                             ResolvedOp::Upload { op_idx, into } => {
                                 if let Op::Upload { buffer, copies, .. } = &ops[op_idx] {
@@ -8839,34 +8846,37 @@ impl Host {
                         }
                     }
                 };
-                for rop in resolved {
+                for (pos, &rop) in resolved.iter().enumerate() {
                     match rop {
-                        ResolvedOp::Upload { op_idx, into } => {
+                        ResolvedOp::Upload { into, .. } | ResolvedOp::GpuUpload { into, .. } => {
                             if wave_state[into].is_some_and(|s| s != D3D12_RESOURCE_STATE_COPY_DEST) {
-                                flush_wave(&mut seen, &mut wave_state, &mut wave_touched, &mut wave_ops, &mut barriers);
+                                flush_wave(
+                                    &mut seen,
+                                    &mut wave_state,
+                                    &mut wave_touched,
+                                    &resolved[wave_start..pos],
+                                    &mut barriers,
+                                );
+                                wave_start = pos;
                             }
                             if wave_state[into].is_none() {
                                 wave_state[into] = Some(D3D12_RESOURCE_STATE_COPY_DEST);
                                 wave_touched.push(into);
                             }
-                            wave_ops.push(ResolvedOp::Upload { op_idx, into });
                         }
-                        ResolvedOp::GpuUpload { op_idx, into } => {
-                            if wave_state[into].is_some_and(|s| s != D3D12_RESOURCE_STATE_COPY_DEST) {
-                                flush_wave(&mut seen, &mut wave_state, &mut wave_touched, &mut wave_ops, &mut barriers);
-                            }
-                            if wave_state[into].is_none() {
-                                wave_state[into] = Some(D3D12_RESOURCE_STATE_COPY_DEST);
-                                wave_touched.push(into);
-                            }
-                            wave_ops.push(ResolvedOp::GpuUpload { op_idx, into });
-                        }
-                        ResolvedOp::Copy { op_idx, from, into } => {
+                        ResolvedOp::Copy { from, into, .. } => {
                             let conflict = from == into
                                 || wave_state[from].is_some_and(|s| s != D3D12_RESOURCE_STATE_COPY_SOURCE)
                                 || wave_state[into].is_some_and(|s| s != D3D12_RESOURCE_STATE_COPY_DEST);
                             if conflict {
-                                flush_wave(&mut seen, &mut wave_state, &mut wave_touched, &mut wave_ops, &mut barriers);
+                                flush_wave(
+                                    &mut seen,
+                                    &mut wave_state,
+                                    &mut wave_touched,
+                                    &resolved[wave_start..pos],
+                                    &mut barriers,
+                                );
+                                wave_start = pos;
                             }
                             if from != into {
                                 if wave_state[from].is_none() {
@@ -8878,11 +8888,10 @@ impl Host {
                                     wave_touched.push(into);
                                 }
                             }
-                            wave_ops.push(ResolvedOp::Copy { op_idx, from, into });
                         }
                     }
                 }
-                flush_wave(&mut seen, &mut wave_state, &mut wave_touched, &mut wave_ops, &mut barriers);
+                flush_wave(&mut seen, &mut wave_state, &mut wave_touched, &resolved[wave_start..], &mut barriers);
                 for i in 0..seen.len() {
                     let rest = seen[i].hosted.rest();
                     move_to(&mut seen, i, rest, &mut barriers);
@@ -13579,7 +13588,6 @@ impl HostList {
     /// atomics, at least two in a row for every clamp; in mapped memory on
     /// a card of its own each of them crosses the bus.
     fn make_card_budget(&self) -> Option<ID3D12Resource> {
-        self.list.cast::<ID3D12GraphicsCommandList2>().ok()?;
         let buffer = host()?.uav_buffer(Pool::Bind, 256)?;
         name(&buffer, || "indirect budget".to_owned());
         Some(buffer)
@@ -13589,9 +13597,6 @@ impl HostList {
     /// copy of the budget: common, written as a copy, then left for
     /// unordered access until the list closes ([`HostList::card_budget_out`]).
     fn zero_card_budget(&self, card: &ID3D12Resource) {
-        let Ok(list2) = self.list.cast::<ID3D12GraphicsCommandList2>() else {
-            return;
-        };
         // SAFETY: a live buffer.
         let at = unsafe { card.GetGPUVirtualAddress() };
         let zeros = [0u64, 4, 8, 12, 16, 20, 24, 28, 32, 36].map(|offset| D3D12_WRITEBUFFERIMMEDIATE_PARAMETER {
@@ -13606,7 +13611,7 @@ impl HostList {
                 D3D12_RESOURCE_STATE_COMMON,
                 D3D12_RESOURCE_STATE_COPY_DEST,
             )]);
-            list2.WriteBufferImmediate(zeros.len() as u32, zeros.as_ptr(), None);
+            self.list7.WriteBufferImmediate(zeros.len() as u32, zeros.as_ptr(), None);
             self.list.ResourceBarrier(&[transition(
                 card,
                 D3D12_RESOURCE_STATE_COPY_DEST,
@@ -15854,6 +15859,13 @@ impl Host {
             // Its card time under its own name; it goes with the
             // submission made of it below (`crate::cardzones::layer`).
             crate::cardzones::layer(list, false, "layer: the present's copy");
+            let (mut read, mut unread) = crate::barriers::bracket(shown, crate::barriers::ACCESS_COPY_SOURCE);
+            for plane in &over {
+                let (there, from) = crate::barriers::bracket(plane.0, crate::barriers::ACCESS_SHADER_RESOURCE);
+                read.extend(there);
+                unread.extend(from);
+            }
+            crate::barriers::record_textures(list, &read);
             // The picture: the first plane, then the others over it. With
             // planes drawn, a saved frame is read from the picture.
             let drawn = !over.is_empty();
@@ -15869,32 +15881,23 @@ impl Host {
             let sl_warped = crate::dlssfg::take_streamline_warped();
             let direct_warped = if sl_warped.is_none() && !xefg && crate::framewarp::active() {
                 crate::dlssfg::take_for_framewarp().and_then(|fw_in| {
-                    let mut work = crate::framewarp::WarpWork::default();
-                    let target = crate::framewarp::record_warp(
+                    let res = crate::framewarp::record_warp(
                         self,
                         list,
-                        shown,
+                        texture,
+                        D3D12_RESOURCE_STATE_COPY_SOURCE,
                         size,
                         format,
                         &fw_in,
-                        crate::framewarp::WarpPath::Direct,
-                        &mut work,
+                        false,
                     );
-                    let res = target.and_then(|_| work.output.clone());
-                    copy.hold(Box::new((fw_in.depth, work)));
+                    copy.hold(Box::new(fw_in.depth));
                     res
                 })
             } else {
                 None
             };
             let copy_src = sl_warped.as_ref().or(direct_warped.as_ref()).unwrap_or(texture);
-            let (mut read, mut unread) = crate::barriers::bracket(shown, crate::barriers::ACCESS_COPY_SOURCE);
-            for plane in &over {
-                let (there, from) = crate::barriers::bracket(plane.0, crate::barriers::ACCESS_SHADER_RESOURCE);
-                read.extend(there);
-                unread.extend(from);
-            }
-            crate::barriers::record_textures(list, &read);
             list.CopyResource(&back, copy_src);
             if let Some(ref w) = sl_warped {
                 copy.hold(Box::new(w.clone()));
@@ -18620,4 +18623,101 @@ mod removal_report_tests {
         assert!(text.contains("; command 5 (op 42 DispatchMesh): second"), "{text}");
         assert!(!text.contains("command 7"), "{text}");
     }
+}
+
+impl HostList {
+    /// Behind the first half of a barrier of the title's that takes the
+    /// subresources `sub` of `copy`, a texture in the alias pool's heap,
+    /// into unordered access with a discard (`crate::barriers`
+    /// `title_groups`, which has them where a copy writes them): each is
+    /// set to zero from a buffer of zeros ([`Host::texture_zeros`]). What the
+    /// title's shaders then read without having written it is zero, not
+    /// the bytes of the resource the texture shares its memory with.
+    pub(crate) fn zero(&self, copy: &std::sync::Arc<crate::resource::HostTexture>, _sub: [u32; 6]) {
+        let Some(host) = host() else { return };
+        debug_assert_eq!(copy.shape(), [1, 1, 1]);
+        // SAFETY: a plain query on a live texture.
+        let desc = unsafe { copy.texture.GetDesc() };
+        crate::cardzones::own(self, "layer: zeros behind a discard");
+        {
+            let index = 0u32;
+            let mut footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default();
+            let mut bytes = 0;
+            // SAFETY: a plain query of the device.
+            unsafe {
+                host.device.GetCopyableFootprints(&desc, index, 1, 0, Some(&mut footprint), None, None, Some(&mut bytes));
+            }
+            if bytes == 0 || bytes > 16 << 20 { return; }
+            let Some(zeros) = host.texture_zeros(bytes) else { return };
+            let to = D3D12_TEXTURE_COPY_LOCATION {
+                // SAFETY: a borrowed pointer the location never releases.
+                pResource: unsafe { std::mem::transmute_copy(&copy.texture) },
+                Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: index },
+            };
+            let from = D3D12_TEXTURE_COPY_LOCATION {
+                // SAFETY: as above.
+                pResource: unsafe { std::mem::transmute_copy(&zeros) },
+                Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: footprint },
+            };
+            // SAFETY: an open list, a live texture the list holds
+            // (`HostList::stated`) and a buffer that is never let go.
+            unsafe { self.list.CopyTextureRegion(&to, 0, 0, 0, &from, None) };
+
+        }
+    }
+
+}
+impl Host {
+    /// A device-local buffer of at least `bytes` zeros, the source of the
+    /// copies that zero a texture ([`HostList::zero`]; [`Host::zeros`] is
+    /// too short for a subresource in one copy), counted with the
+    /// textures: committed, which D3D12 makes zeroed, and written by
+    /// nothing. Made at the first ask, 1 MiB or more, and a larger one
+    /// when one is asked for; none is let go, since lists recorded with
+    /// each may be in the air.
+    fn texture_zeros(&self, bytes: u64) -> Option<ID3D12Resource> {
+        static ZEROS: std::sync::Mutex<Vec<(u64, ID3D12Resource)>> = std::sync::Mutex::new(Vec::new());
+        let mut zeros = ZEROS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, buffer)) = zeros.iter().find(|(size, _)| *size >= bytes) {
+            return Some(buffer.clone());
+        }
+        let size = bytes.next_power_of_two().max(1 << 20);
+        let heap = D3D12_HEAP_PROPERTIES {
+            Type: D3D12_HEAP_TYPE_DEFAULT,
+            ..Default::default()
+        };
+        let desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+            Width: size,
+            Height: 1,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+            ..Default::default()
+        };
+        let mut buffer: Option<ID3D12Resource> = None;
+        // SAFETY: plain creation of a device-local buffer.
+        let made = unsafe {
+            self.device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut buffer)
+        };
+        match (made, buffer) {
+            (Ok(()), Some(buffer)) => {
+                crate::hostmem::committed(Pool::Textures, &heap, &buffer);
+                note_buffer("zeros", &buffer, size);
+                zeros.push((size, buffer.clone()));
+                Some(buffer)
+            }
+            (made, _) => {
+                tracing::warn!(error = ?made.err(), size, "host buffers: no buffer of zeros");
+                None
+            }
+        }
+    }
+
 }
