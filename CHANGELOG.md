@@ -1,6 +1,13 @@
-# Changelog
+# Toddy changelog
 
-## 0.7.1 - Particle fix, Linux launcher, shader preparation and stability
+## 0.7.1 - Toddy for Windows
+
+- Standard x64 and Zen 3 portable packages with Toddy runtime and launcher branding.
+- Updates and rollback look up releases only in the Toddy repository.
+- Avoid the Zen 3 page-offset stall in packed texture copies. See the README for controlled measurements.
+- Includes GPU memory, pipeline, ray tracing and texture upload changes plus experimental Reflex 2 Frame Warp Build 12.
+
+### Inherited changes from Vodka 0.7.1
 
 ### Startup, streaming and audio
 - Keep the previous complete texture visible if an in-place detail change runs out of GPU memory or fails to load every requested array slice. A complete later read can restore missing levels.

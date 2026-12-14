@@ -289,13 +289,16 @@ mod tests {
     }
 
     #[test]
-    fn ini_only_warp_is_preserved_but_unavailable_to_the_launcher() {
+    fn frame_warp_is_editable_and_survives_unrelated_launcher_changes() {
         let text = "[picture]\nframe_warp = on ; local experiment\n";
-        assert!(definitions().iter().all(|d| d.key != "frame_warp"));
-        assert!(!parse(text).contains_key("frame_warp"));
+        assert!(definitions().iter().any(|d| d.key == "frame_warp"));
+        assert_eq!(parse(text)["frame_warp"], "on");
         let changes = Values::from([("reflex".into(), "on".into())]);
         assert!(rewrite(text, &changes).unwrap().contains("frame_warp = on ; local experiment"));
-        assert!(rewrite(text, &Values::from([("frame_warp".into(), "on".into())])).is_err());
+        let change = |value: &str| Values::from([("frame_warp".into(), value.into())]);
+        let saved = rewrite(text, &change("off")).unwrap();
+        assert_eq!(parse(&saved)["frame_warp"], "off");
+        assert!(rewrite(text, &change("invalid")).is_err());
     }
 
     #[test]

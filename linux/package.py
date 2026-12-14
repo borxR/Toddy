@@ -54,7 +54,8 @@ def payload(root: Path) -> dict[str, Path]:
     if SHADOW in names:
         checked(shaders / "nvidia-od", directory=True)
         names.append(f"nvidia-od/{SHADOW}")
-    files = {name: checked(root / name) for name in REQUIRED}
+    # Retain the Wine entry point when packaging the renamed Windows runtime.
+    files = {name: checked(root / ("Toddy.exe" if name == "vodka.exe" else name)) for name in REQUIRED}
     for name in sorted(names):
         files[f"shader-replace/{name}"] = checked(shaders / name)
     # This file is Linux-only. Keep the Windows updater payload unchanged.

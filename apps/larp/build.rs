@@ -37,6 +37,10 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKVersion,DATA");
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKPath,DATA");
     }
+    #[cfg(windows)]
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        windows_resources();
+    }
     replacements();
     build_id();
 }
@@ -248,4 +252,18 @@ fn replacements() {
     compile_pending(jobs, &mut failed);
     assert!(failed.is_empty(), "replacement shaders:\n{}", failed.join("\n"));
     stage_replacements(&out, &built);
+}
+
+
+#[cfg(windows)]
+fn windows_resources() {
+    println!("cargo:rerun-if-changed=Toddy.rc");
+    println!("cargo:rerun-if-changed=../../launcher/src-tauri/icons/icon.ico");
+    let output = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("Toddy.res");
+    let compiler = dxc().with_file_name("rc.exe");
+    let mut rc = if compiler.is_file() { Command::new(compiler) } else { Command::new("rc.exe") };
+    let status = rc.args(["/nologo", "/fo"]).arg(&output).arg("Toddy.rc")
+        .status().expect("Windows SDK resource compiler (rc.exe)");
+    assert!(status.success(), "could not compile Toddy.rc");
+    println!("cargo:rustc-link-arg-bins={}", output.display());
 }
