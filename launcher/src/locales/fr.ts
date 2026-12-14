@@ -1,6 +1,12 @@
 // Traduction française du lanceur VODKA.
 // La clé est le texte anglais source ; utilisez les mêmes arguments numérotés ({0}, {1}…) dans la traduction.
 export default {
+  "5x": "5×",
+  "6x": "6×",
+  "With Reflex 2 Frame Warp on, draws each frame slightly ahead of your camera turn. Higher is stronger; Off leaves the warp alone.": "Avec Reflex 2 Frame Warp, chaque image anticipe légèrement la rotation de la caméra. Une valeur élevée augmente cette avance. Désactiver cette option conserve la déformation.",
+  "Frame Warp draw ahead (Experimental)": "Frame Warp · Rendu anticipé (expérimental)",
+  "Frame Warp reach (Experimental)": "Frame Warp · Portée (expérimental)",
+  "Frame Warp with truekeys (Experimental)": "Frame Warp · avec truekeys (expérimental)",
   "Automatic controller layout": "Configuration automatique de la manette",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "Adapte les touches du clavier à pied à la configuration de la manette dans le jeu. Désactivez cette option pour utiliser directement vos raccourcis.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "Les commandes ont été modifiées sur le disque. Votre modification n’a pas été enregistrée. Rechargez les commandes et réessayez.",

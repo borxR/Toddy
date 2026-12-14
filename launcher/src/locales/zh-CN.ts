@@ -1,5 +1,11 @@
 // Simplified Chinese launcher translations — originally contributed by @megumiss (PR #137).
 export default {
+  "5x": "5×",
+  "6x": "6×",
+  "With Reflex 2 Frame Warp on, draws each frame slightly ahead of your camera turn. Higher is stronger; Off leaves the warp alone.": "启用 Reflex 2 Frame Warp 后，每帧会略微提前预测镜头转动。数值越高，提前量越大。关闭此项仅停用提前渲染。",
+  "Frame Warp draw ahead (Experimental)": "Frame Warp · 提前渲染 (实验性)",
+  "Frame Warp reach (Experimental)": "Frame Warp · 校正范围 (实验性)",
+  "Frame Warp with truekeys (Experimental)": "Frame Warp · 配合 truekeys 使用 (实验性)",
   "Automatic controller layout": "自动匹配手柄布局",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "使步行时的键盘操作与游戏内的手柄布局一致。关闭后将直接使用你设置的按键绑定。",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "磁盘上的按键绑定已更改。你的修改未保存。请重新加载后再试。",

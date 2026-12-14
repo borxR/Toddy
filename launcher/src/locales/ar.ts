@@ -1,4 +1,10 @@
 export default {
+  "5x": "5×",
+  "6x": "6×",
+  "With Reflex 2 Frame Warp on, draws each frame slightly ahead of your camera turn. Higher is stronger; Off leaves the warp alone.": "عند تشغيل Reflex 2 Frame Warp، يُرسم كل إطار قبل دوران الكاميرا بقليل. تزيد القيم الأعلى من الاستباق، ويوقف التعطيل الاستباق فقط.",
+  "Frame Warp draw ahead (Experimental)": "Frame Warp · استباق الرسم (تجريبي)",
+  "Frame Warp reach (Experimental)": "Frame Warp · نطاق الالتفاف (تجريبي)",
+  "Frame Warp with truekeys (Experimental)": "Frame Warp · مع truekeys (تجريبي)",
   "Automatic controller layout": "تخطيط وحدة التحكم التلقائي",
   "Match on-foot keyboard controls to the in-game controller layout. Turn off to use your button bindings directly.": "يطابق مفاتيح التحكم أثناء السير مع تخطيط وحدة التحكم في اللعبة. عطّل هذا الخيار لاستخدام تعيينات الأزرار مباشرةً.",
   "Bindings changed on disk. Your edit was not saved. Reload and try again.": "تغيّرت تعيينات الأزرار على القرص. لم يُحفظ تعديلك. أعد تحميل التعيينات وحاول مجددًا.",
