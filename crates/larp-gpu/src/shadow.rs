@@ -567,16 +567,27 @@ pub(crate) fn card_dirty(sent_as: u64) -> Vec<(Arc<Shadow>, Vec<(usize, usize)>)
 }
 
 /// Ranges in order, those that overlap or touch as one.
-pub(crate) fn joined(mut ranges: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+pub(crate) fn joined<T: Ord + Copy>(mut ranges: Vec<(T, T)>) -> Vec<(T, T)> {
     ranges.sort_unstable();
-    let mut out: Vec<(usize, usize)> = Vec::with_capacity(ranges.len());
-    for (from, to) in ranges {
-        match out.last_mut() {
-            Some(last) if from <= last.1 => last.1 = last.1.max(to),
-            _ => out.push((from, to)),
+    // Reuse the input allocation under the caller’s lock. Write each span
+    // only when complete, always behind the next unread range.
+    let Some(&(mut start, mut end)) = ranges.first() else {
+        return ranges;
+    };
+    let mut kept = 0;
+    for i in 1..ranges.len() {
+        let (from, to) = ranges[i];
+        if from <= end {
+            end = end.max(to);
+        } else {
+            ranges[kept] = (start, end);
+            kept += 1;
+            (start, end) = (from, to);
         }
     }
-    out
+    ranges[kept] = (start, end);
+    ranges.truncate(kept + 1);
+    ranges
 }
 
 /// A declared range of a copy in the card's memory, as the compare on the
@@ -6348,6 +6359,17 @@ mod idle_sweep_tests {
 #[cfg(test)]
 mod card_dirty_tests {
     use super::*;
+
+    #[test]
+    fn copyback_ranges_keep_storage_and_merge_only_touching_or_overlapping_spans() {
+        let mut input = Vec::with_capacity(32);
+        input.extend([(9usize, 11), (2, 4), (7, 10), (4, 5), (7, 10), (3, 4), (14, usize::MAX)]);
+        let storage = (input.as_ptr(), input.capacity());
+        let result = joined(input);
+        assert_eq!(result, [(2, 5), (7, 11), (14, usize::MAX)]);
+        assert_eq!((result.as_ptr(), result.capacity()), storage);
+        assert!(joined::<usize>(Vec::new()).is_empty());
+    }
 
     fn note_carded_in<T>(carded: &Mutex<Vec<std::sync::Weak<T>>>, shadow: &Arc<T>) {
         let mut carded = carded.lock().unwrap_or_else(|e| e.into_inner());

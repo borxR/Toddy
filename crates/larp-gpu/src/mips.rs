@@ -3184,11 +3184,21 @@ const STAGED_MAX: u64 = 256 << 20;
 static STAGED: AtomicUsize = AtomicUsize::new(0);
 
 fn staged_cap() -> usize {
-    crate::host::available_physical_ram()
-        .into_iter()
-        .chain(crate::host::available_commit_headroom())
-        .min()
-        .map_or(0, |free| (free / 8).min(STAGED_MAX) as usize)
+    // Read both counters in one Windows snapshot per reservation.
+    snapshot_budget(crate::pipeline::avail_memory_headroom())
+}
+
+fn snapshot_budget(headroom: Option<(u64, u64)>) -> usize {
+    headroom.map_or(0, |(commit, physical)| (commit.min(physical) / 8).min(STAGED_MAX) as usize)
+}
+
+#[test]
+fn staged_budget_respects_the_tighter_counter() {
+    assert_eq!(snapshot_budget(None), 0);
+    assert_eq!(snapshot_budget(Some((0, 4 << 30))), 0);
+    assert_eq!(snapshot_budget(Some((4 << 30, 1 << 30))), 128 << 20);
+    assert_eq!(snapshot_budget(Some((1 << 30, 4 << 30))), 128 << 20);
+    assert_eq!(snapshot_budget(Some((u64::MAX, u64::MAX))), 256 << 20);
 }
 
 struct Snapshot(Vec<u8>);
