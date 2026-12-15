@@ -1383,6 +1383,8 @@ impl PromotedStageEntry {
 
 #[derive(Default)]
 struct PromotedStageCache {
+    // One MRU bit per two-way set. Keep the binding payload stationary.
+    recent: u32,
     epoch: PromotedStageEpoch,
     generation: u32,
     sets: Option<Box<[[PromotedStageEntry; PROMOTED_STAGE_WAYS]; PROMOTED_STAGE_SETS]>>,
@@ -1525,11 +1527,12 @@ impl PromotedStageCache {
         roots: &[Root],
         table_slots: &[SlotTable],
     ) -> Option<(usize, usize)> {
-        let sets = self.sets.as_mut()?;
+        const { assert!(PROMOTED_STAGE_WAYS == 2 && PROMOTED_STAGE_SETS <= u32::BITS as usize) };
         let set_idx = promoted_stage_set(stage_ptr);
-        let ways = &mut sets[set_idx];
+        let ways = &self.sets.as_ref()?[set_idx];
         let generation = self.generation;
-        for way_idx in 0..PROMOTED_STAGE_WAYS {
+        let first = ((self.recent >> set_idx) & 1) as usize;
+        for way_idx in [first, first ^ 1] {
             let entry = &ways[way_idx];
             if entry.generation == generation
                 && entry.stage_ptr == stage_ptr
@@ -1537,10 +1540,10 @@ impl PromotedStageCache {
                 && entry.compute == compute
                 && entry.matches_tables(roots, table_slots)
             {
-                if way_idx != 0 {
-                    ways.swap(0, way_idx);
+                if way_idx != first {
+                    self.recent ^= 1 << set_idx;
                 }
-                return Some((set_idx, 0));
+                return Some((set_idx, way_idx));
             }
         }
         None
@@ -1558,19 +1561,21 @@ impl PromotedStageCache {
         });
         let set_idx = promoted_stage_set(entry.stage_ptr);
         let ways = &mut sets[set_idx];
-        if ways[0].generation == entry.generation
-            && ways[0].stage_ptr == entry.stage_ptr
-            && ways[0].pso_raw == entry.pso_raw
-            && ways[0].compute == entry.compute
-            && ways[0].table_count == entry.table_count
-            && ways[0].tables[..usize::from(entry.table_count)]
-                == entry.tables[..usize::from(entry.table_count)]
-        {
-            ways[0] = entry;
-            return;
+        let first = ((self.recent >> set_idx) & 1) as usize;
+        let current = &ways[first];
+        let refresh = current.generation == entry.generation
+            && current.stage_ptr == entry.stage_ptr
+            && current.pso_raw == entry.pso_raw
+            && current.compute == entry.compute
+            && current.table_count == entry.table_count
+            && current.tables[..usize::from(entry.table_count)]
+                == entry.tables[..usize::from(entry.table_count)];
+        if refresh {
+            ways[first] = entry;
+        } else {
+            ways[first ^ 1] = entry;
+            self.recent ^= 1 << set_idx;
         }
-        ways[1] = ways[0];
-        ways[0] = entry;
     }
 }
 
@@ -3709,14 +3714,17 @@ enum Arg {
 
 const HAD_INLINE_WORDS: usize = 32;
 
-/// One root parameter's argument as the host list has it.
+/// Four hot slots fit in a 64-byte cache line. Only constant parameters
+/// need storage beyond the address or table handle.
+#[derive(Default, Clone, Copy)]
 struct Had {
-    /// 0 while not known, else the [`Arg`].
     kind: u8,
-    /// Number of valid words in `inline` (`u8::MAX` means `overflow` is active).
-    inline_len: u8,
-    /// A view's address or a table's handle.
+    block: Option<std::num::NonZeroU32>,
     value: u64,
+}
+
+struct ConstantBlock {
+    inline_len: u8,
     /// Inline block of constants (covers all normal `<= 32` dword root constant
     /// parameters without a heap pointer chase).
     inline: [u32; HAD_INLINE_WORDS],
@@ -3724,13 +3732,13 @@ struct Had {
     overflow: Vec<u32>,
 }
 
-impl Default for Had {
+impl Default for ConstantBlock {
     fn default() -> Self {
-        Self { kind: 0, inline_len: 0, value: 0, inline: [0; HAD_INLINE_WORDS], overflow: Vec::new() }
+        Self { inline_len: 0, inline: [0; HAD_INLINE_WORDS], overflow: Vec::new() }
     }
 }
 
-impl Had {
+impl ConstantBlock {
     #[inline]
     fn words(&self) -> &[u32] {
         let n = usize::from(self.inline_len);
@@ -3774,13 +3782,17 @@ impl Had {
 #[derive(Default)]
 struct Sent {
     had: [Vec<Had>; 2],
+    blocks: [Vec<ConstantBlock>; 2],
+    used: [usize; 2],
 }
 
 impl Sent {
     /// A root signature was set at the bind point: none of its arguments is
     /// known.
     fn begin(&mut self, compute: bool) {
-        self.had[usize::from(compute)].iter_mut().for_each(|h| h.kind = 0);
+        let side = usize::from(compute);
+        self.had[side].fill(Had::default());
+        self.used[side] = 0;
     }
 
     fn forget(&mut self, compute: bool, param: u32) {
@@ -3833,58 +3845,92 @@ impl Sent {
         }
     }
 
-    /// Sets the constants `values`, the whole of root parameter `param`,
-    /// unless the list has them there.
-    ///
+    // Retain backing allocations across signatures even when the constant
+    // parameter moves. Forgetting a word invalidates the contents only.
+    #[inline]
+    fn constant_change(&mut self, compute: bool, param: u32, values: &[u32]) -> Option<std::ops::Range<usize>> {
+        let side = usize::from(compute);
+        let had = self.at(compute, param);
+        let known = had.kind == Arg::Constants as u8;
+        had.kind = Arg::Constants as u8;
+        let index = if let Some(id) = had.block {
+            (id.get() - 1) as usize
+        } else {
+            let i = self.used[side];
+            if i == self.blocks[side].len() {
+                self.blocks[side].push(ConstantBlock::default());
+            }
+            self.used[side] += 1;
+            self.had[side][param as usize].block = std::num::NonZeroU32::new(i as u32 + 1);
+            i
+        };
+        let block = &mut self.blocks[side][index];
+        let prev = block.words();
+        if !known || prev.len() != values.len() {
+            block.set_words(values);
+            return Some(0..values.len());
+        }
+        if prev == values {
+            return None;
+        }
+        let lo = prev.iter().zip(values).position(|(a, b)| a != b).unwrap();
+        let hi = prev.iter().zip(values).rposition(|(a, b)| a != b).unwrap() + 1;
+        block.words_mut()[lo..hi].copy_from_slice(&values[lo..hi]);
+        Some(lo..hi)
+    }
+
     /// # Safety
-    /// An open list with the root signature of `param` set; `values` covers
-    /// the parameter.
+    /// An open list with the root signature of the parameter set. The
+    /// caller supplies the entire constant block.
     #[inline]
     unsafe fn constants(&mut self, list: &HostList, compute: bool, param: u32, values: &[u32]) {
         use crate::tablefill::{N, add};
-        let had = self.at(compute, param);
-        if had.kind == Arg::Constants as u8 {
-            let prev = had.words();
-            if prev.len() == values.len() {
-                let mut lo = 0usize;
-                while lo < values.len() && prev[lo] == values[lo] {
-                    lo += 1;
-                }
-                if lo == values.len() {
-                    add(N::RootConstantsSame, 1);
-                    return;
-                }
-                let mut hi = values.len() - 1;
-                while hi > lo && prev[hi] == values[hi] {
-                    hi -= 1;
-                }
-                let span = (hi - lo + 1) as u32;
-                had.words_mut()[lo..=hi].copy_from_slice(&values[lo..=hi]);
-                add(N::RootConstants, 1);
-                let l = &list.list;
-                // SAFETY: the caller's; `lo..=hi` lies within `values`.
-                unsafe {
-                    if compute {
-                        l.SetComputeRoot32BitConstants(param, span, values.as_ptr().add(lo).cast(), lo as u32);
-                    } else {
-                        l.SetGraphicsRoot32BitConstants(param, span, values.as_ptr().add(lo).cast(), lo as u32);
-                    }
-                }
-                return;
-            }
-        }
-        had.kind = Arg::Constants as u8;
-        had.set_words(values);
+        let Some(range) = self.constant_change(compute, param, values) else {
+            add(N::RootConstantsSame, 1);
+            return;
+        };
         add(N::RootConstants, 1);
-        let (l, count) = (&list.list, values.len() as u32);
-        // SAFETY: the caller's.
+        let start = range.start as u32;
+        let words = &values[range];
+        // SAFETY: the changed span is within the caller's block.
         unsafe {
             if compute {
-                l.SetComputeRoot32BitConstants(param, count, values.as_ptr().cast(), 0);
+                list.list.SetComputeRoot32BitConstants(param, words.len() as u32, words.as_ptr().cast(), start);
             } else {
-                l.SetGraphicsRoot32BitConstants(param, count, values.as_ptr().cast(), 0);
+                list.list.SetGraphicsRoot32BitConstants(param, words.len() as u32, words.as_ptr().cast(), start);
             }
         }
+    }
+}
+
+#[test]
+fn sent_reuses_constant_blocks_without_crossing_signatures_or_bind_points() {
+    assert_eq!(size_of::<Had>(), 16);
+    let mut sent = Sent::default();
+    sent.at(false, 31).value = 17;
+    assert!(sent.blocks[0].is_empty());
+    for n in [0, 1, 3, 31, 32, 33, 64, 4] {
+        sent.begin(false);
+        let mut words = vec![5; n];
+        assert_eq!(sent.constant_change(false, 2, &words), Some(0..n));
+        assert_eq!(sent.constant_change(false, 2, &words), None);
+        if n >= 3 {
+            words[1] = 10;
+            words[n - 2] = 12;
+            assert_eq!(sent.constant_change(false, 2, &words), Some(1..n - 1));
+            assert_eq!(sent.constant_change(false, 2, &words), None);
+        }
+        sent.forget(false, 2);
+        assert_eq!(sent.constant_change(false, 2, &words), Some(0..n));
+        assert_eq!(sent.constant_change(false, 4, &[99]), Some(0..1));
+        assert_eq!(sent.constant_change(false, 2, &words), None);
+        sent.begin(true);
+        assert_eq!(sent.constant_change(true, 2, &words), Some(0..n));
+        sent.begin(false);
+        assert_eq!(sent.constant_change(false, 7, &words), Some(0..n));
+        assert_eq!(sent.constant_change(true, 2, &words), None);
+        assert_eq!(sent.blocks[0].len(), 2);
+        assert_eq!(sent.blocks[1].len(), 1);
     }
 }
 
@@ -5509,8 +5555,7 @@ impl State {
                     let entry = self.promoted_stage_cache.entry(set_idx, way_idx);
                     promoted_srv_shifts = entry.promoted_srv_shifts;
                     let srv_table_len = usize::from(entry.srv_table_len);
-                    let args = entry.args;
-                    for arg in &args[..srv_table_len] {
+                    for arg in &entry.args[..srv_table_len] {
                         // SAFETY: cached live GPU VA / descriptor table handle validated against current epochs.
                         unsafe { self.sent.set(list, compute, arg.param, arg.kind, arg.value) };
                     }
@@ -5853,8 +5898,7 @@ impl State {
                     let entry = self.promoted_stage_cache.entry(set_idx, way_idx);
                     let start = usize::from(entry.srv_table_len);
                     let end = usize::from(entry.total_len);
-                    let args = entry.args;
-                    for arg in &args[start..end] {
+                    for arg in &entry.args[start..end] {
                         // SAFETY: cached 256-byte aligned CBV VA validated against current epochs.
                         unsafe { self.sent.set(list, compute, arg.param, arg.kind, arg.value) };
                     }
@@ -13387,6 +13431,34 @@ mod promoted_stage_cache_tests {
             tables,
             args,
         }
+    }
+
+    #[test]
+    fn competing_bindings_stay_in_place_and_only_the_cold_way_is_evicted() {
+        let mut cache = PromotedStageCache::default();
+        cache.sync_epoch(make_epoch());
+        let stage = 0x5000;
+        let other = (1..100).find(|&p| promoted_stage_set(p) != promoted_stage_set(stage)).unwrap();
+        let entry = |stage_ptr, pso_raw| PromotedStageEntry { stage_ptr, pso_raw, ..Default::default() };
+        let lookup = |c: &mut PromotedStageCache, pso| c.lookup(stage, pso, false, &[], &[]);
+        cache.insert(entry(stage, 1));
+        let first = lookup(&mut cache, 1).unwrap();
+        cache.insert(entry(stage, 2));
+        let second = lookup(&mut cache, 2).unwrap();
+        assert_ne!(first, second);
+        for _ in 0..5 {
+            assert_eq!(lookup(&mut cache, 1), Some(first));
+            assert_eq!(lookup(&mut cache, 2), Some(second));
+        }
+        cache.insert(entry(other, 9));
+        cache.insert(PromotedStageEntry { promoted_srv_shifts: 7, ..entry(stage, 2) });
+        assert_eq!(cache.entry(second.0, second.1).promoted_srv_shifts, 7);
+        assert_eq!(lookup(&mut cache, 1), Some(first));
+        cache.insert(entry(stage, 3));
+        assert_eq!(lookup(&mut cache, 2), None);
+        assert_eq!(lookup(&mut cache, 3), Some(second));
+        assert_eq!(lookup(&mut cache, 1), Some(first));
+        assert!(cache.lookup(other, 9, false, &[], &[]).is_some());
     }
 
     #[test]
