@@ -1475,6 +1475,21 @@ static QUEUE: Mutex<Option<Queue>> = Mutex::new(None);
 /// Spare arenas kept at most ([`Queue::spares`]): each holds 32 MiB of a
 /// heap of upload memory.
 const SPARES: usize = 2;
+
+/// Retire at most one unused arena per sweep. A busy queue can consume
+/// its reserve normally. Never wait for the queue or drop COM objects
+/// under its lock, and leave an in-progress handoff alone.
+pub(crate) fn trim_spare(limit: usize) {
+    let retired = {
+        let Ok(mut guard) = QUEUE.try_lock() else { return };
+        let Some(q) = guard.as_mut() else { return };
+        if q.making || q.spares.len() <= limit {
+            return;
+        }
+        q.spares.pop()
+    };
+    drop(retired);
+}
 /// How long a cut short of room waits for another thread's arena before it
 /// makes one itself (a creation that never ends must not stop the uploads).
 const ARENA_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
@@ -1504,8 +1519,8 @@ fn short(spares: usize, making: bool, waited_out: bool) -> Short {
 
 /// Begin refilling at one quarter of an arena. Once there is a spare,
 /// top up to the limit regardless of the current cut position.
-fn ahead(used: Option<u64>, spares: usize, making: bool) -> bool {
-    if making || spares >= SPARES {
+fn ahead(used: Option<u64>, spares: usize, making: bool, reserve: usize) -> bool {
+    if making || spares >= SPARES.min(reserve) {
         return false;
     }
     used.is_some_and(|used| spares > 0 || used > ARENA / 4)
@@ -1514,7 +1529,7 @@ fn ahead(used: Option<u64>, spares: usize, making: bool) -> bool {
 impl Queue {
     fn make_ahead(&mut self) -> bool {
         let go = crate::perf_flags::upload_arena_ahead()
-            && ahead(self.arena.as_ref().map(|a| a.used), self.spares.len(), self.making);
+            && ahead(self.arena.as_ref().map(|a| a.used), self.spares.len(), self.making, crate::heaps::upload_reserve());
         if go {
             self.making = true;
         }
@@ -1598,6 +1613,8 @@ fn upload_then<R>(len: u64, may: impl Fn(&Queue) -> bool, then: impl FnOnce(&mut
                         drop(gone);
                         return None;
                     };
+                    // This arena satisfies the pending cut, even at zero
+                    // speculative reserve. Refusing it here would loop.
                     gone.extend(q.keep_spare(arena));
                     ARENA_MADE.notify_all();
                 }
@@ -1631,7 +1648,11 @@ fn make_ahead() {
         let work = move || {
             crate::host::frame_thread();
             for () in receive {
-                let made = make_upload(Want::Arena);
+                let made = if crate::heaps::upload_reserve() == 0 {
+                    None
+                } else {
+                    make_upload(Want::Arena)
+                };
                 let mut g = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
                 let q = g.get_or_insert_with(Queue::default);
                 q.making = false;
@@ -6454,6 +6475,7 @@ mod arena_tests {
 
     #[test]
     fn early_ahead_asks_at_a_quarter_and_tops_the_spares_up() {
+        let ahead = |used, spares, making| ahead(used, spares, making, SPARES);
         assert!(!ahead(None, 0, false), "the first arena is the first cut's");
         assert!(!ahead(Some(0), 0, false));
         assert!(!ahead(Some(ARENA / 4), 0, false));
@@ -6464,5 +6486,18 @@ mod arena_tests {
         assert!(!ahead(Some(ARENA), SPARES, false), "spares full");
         assert!(!ahead(Some(ARENA), 0, true), "one is being made");
         assert!(!ahead(Some(0), SPARES - 1, true), "one is being made");
+    }
+
+    #[test]
+    fn pressure_limits_only_speculative_arena_refill() {
+        let used = Some(ARENA / 2);
+        for (reserve, expected) in [(8, 2), (1, 1), (0, 0), (1, 1), (8, 2)] {
+            for spares in 0..=SPARES {
+                assert_eq!(ahead(used, spares, false, reserve), spares < expected);
+                assert!(!ahead(used, spares, true, reserve));
+            }
+        }
+        assert!(matches!(short(0, false, false), Short::Make));
+        assert!(matches!(short(1, false, false), Short::Spare));
     }
 }

@@ -317,7 +317,13 @@ fn upload_spares(ram: bool, headroom: Option<(u64, u64)>, video: Option<[u64; 4]
 }
 
 fn upload_growth_allowed() -> bool {
-    UPLOAD_SPARES.load(Ordering::Relaxed) == UPLOAD_LIMIT
+    upload_reserve() == UPLOAD_LIMIT
+}
+
+/// Speculative texture buffers and empty heaps draw on the same memory.
+/// Never use this ceiling to refuse a foreground allocation.
+pub(crate) fn upload_reserve() -> usize {
+    UPLOAD_SPARES.load(Ordering::Relaxed)
 }
 
 fn needs_room(pool: &Pool) -> bool {
@@ -373,6 +379,14 @@ fn trim_upload(empty: usize, since: Option<u64>, now: u64, limit: usize, newest:
     }
 }
 
+// Before the 2 GiB emergency sweep, retire one excess cold heap per tick.
+// Keep the two most recently returned heaps available for streaming bursts.
+fn early_trim(headroom: Option<(u64, u64)>, empty: usize, oldest: Option<u64>, now: u64) -> bool {
+    empty > 2
+        && headroom.is_some_and(|(c, p)| c.min(p) < 3 << 30)
+        && oldest.is_some_and(|t| now.saturating_sub(t) >= 2_000)
+}
+
 /// Trim one cold spare per tick. Under moderate RAM pressure only the
 /// newest warm spare survives, and under critical pressure none do.
 /// Freeing a heap can enter the driver, so release after unlocking the table.
@@ -384,8 +398,20 @@ pub(crate) fn second() {
         crate::pager::reclaim_kept();
     }
     let video = crate::host::host().and_then(|h| h.video_memory());
-    let limit = upload_spares(ram, headroom, video, UPLOAD_SPARES.load(Ordering::Relaxed));
+    let previous = upload_reserve();
+    let limit = upload_spares(ram, headroom, video, previous);
     UPLOAD_SPARES.store(limit, Ordering::Relaxed);
+    if limit != previous {
+        tracing::info!(
+            commit_free_mib = ?headroom.map(|(c, _)| c >> 20),
+            physical_free_mib = ?headroom.map(|(_, p)| p >> 20),
+            upload_spares = limit,
+            "upload reserve changed"
+        );
+    }
+    if limit < UPLOAD_LIMIT {
+        crate::texevents::trim_spare(limit);
+    }
     crate::detile_gpu::trim_idle();
     let pressure = limit < UPLOAD_LIMIT;
     if !pressure && !crate::perf_flags::upload_heap_retain() {
@@ -399,9 +425,16 @@ pub(crate) fn second() {
             h.as_ref().filter(|h| h.empty()).map(|h| (i, h.empty_since))
         });
         let empty = empties.clone().count();
-        let newest = empties.max_by_key(|&(_, since)| since).map(|(i, _)| i);
+        let newest = empties.clone().max_by_key(|&(_, since)| since).map(|(i, _)| i);
+        let oldest = empties.min_by_key(|&(_, since)| since);
+        let early = oldest.filter(|&(_, since)| !pressure && early_trim(headroom, empty, since, now));
         for (i, slot) in pool.heaps.iter_mut().enumerate() {
-            if slot.as_ref().is_some_and(|h| h.empty() && trim_upload(empty, h.empty_since, now, limit, newest == Some(i))) {
+            let trim = if let Some((index, _)) = early {
+                index == i
+            } else {
+                slot.as_ref().is_some_and(|h| h.empty() && trim_upload(empty, h.empty_since, now, limit, newest == Some(i)))
+            };
+            if trim {
                 if let Some(heap) = slot.take() {
                     retired.push((Kind::Upload, heap));
                 }
@@ -845,6 +878,18 @@ mod tests {
         let unsupported = cooling.failed(None, 1100);
         assert!(!unsupported.allowed(u64::MAX));
         assert_eq!(unsupported.failed(oom, 1200), Growth::Unsupported);
+    }
+
+    #[test]
+    fn early_trim_keeps_two_warm_heaps_and_respects_both_headrooms() {
+        let high = 3 << 30;
+        for sample in [(high - 1, high), (high, high - 1)] {
+            assert!(!early_trim(Some(sample), 2, Some(1), 2001));
+            assert!(!early_trim(Some(sample), 3, Some(1), 2000));
+            assert!(early_trim(Some(sample), 3, Some(1), 2001));
+        }
+        assert!(!early_trim(None, 3, Some(1), 2001));
+        assert!(!early_trim(Some((high, high)), 3, Some(1), 2001));
     }
 
     #[test]
