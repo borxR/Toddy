@@ -8,7 +8,12 @@
 //! 2,320 (640 ms). Placing a buffer in a heap made already takes
 //! microseconds.
 //!
-//! A copy is placed at the next free offset of the heap made last, and a
+//! On discrete cards with up to 8 GiB, uploaded buffer objects and GPU-owned
+//! copies have separate 8 MiB rolling heaps. A survivor from one stream can
+//! no longer pin a whole 16 MiB heap from the other. Both use the same lock
+//! and growth budget. Shared buffers and larger cards keep 16 MiB heaps.
+//!
+//! A copy is placed at the next free offset of its stream's last heap, and a
 //! range is never placed twice: a heap is zeroed when it is made, so a copy
 //! starts with zeroed bytes, as a committed buffer did. When a copy does not
 //! fit, a new heap is made and the last one is let go here: each placed copy
@@ -36,7 +41,7 @@ use windows::Win32::Graphics::Direct3D12::{
 
 /// The bytes of a heap.
 const HEAP: u64 = 16 << 20;
-/// The largest copy placed: one heap holds 16 of them at least.
+/// The largest copy placed: even a split heap holds eight of these.
 const LARGEST: u64 = 1 << 20;
 /// A buffer's placement alignment.
 const ALIGN: u64 = 1 << 16;
@@ -59,12 +64,13 @@ static COUNTS: Counts = Counts {
 /// A heap's share of `Counts::kept`, given back when the last copy in it
 /// and the heap's turn as the one placed in are over.
 struct Book {
+    capacity: u64,
     counts: &'static Counts,
 }
 
 impl Drop for Book {
     fn drop(&mut self) {
-        self.counts.kept.fetch_sub(HEAP, Relaxed);
+        self.counts.kept.fetch_sub(self.capacity, Relaxed);
     }
 }
 
@@ -84,16 +90,16 @@ impl Drop for Placed {
 /// Where in a heap whose next free offset is `next` a buffer of `size`
 /// bytes goes (the offset, and the next free one after it); `None` if it
 /// does not fit.
-fn fit(next: u64, size: u64) -> Option<(u64, u64)> {
+fn fit(next: u64, size: u64, capacity: u64) -> Option<(u64, u64)> {
     let at = next.checked_next_multiple_of(ALIGN)?;
     let end = at.checked_add(size.checked_next_multiple_of(ALIGN)?)?;
-    (end <= HEAP).then_some((at, end))
+    (end <= capacity).then_some((at, end))
 }
 
 /// Whether one more heap may be made for a copy of `size` bytes, with
 /// `live` bytes of copies alive and `kept` bytes of heaps kept.
-fn may_grow(live: u64, kept: u64, size: u64) -> bool {
-    kept.saturating_add(HEAP)
+fn may_grow(live: u64, kept: u64, size: u64, capacity: u64) -> bool {
+    kept.saturating_add(capacity)
         <= live
             .saturating_add(size)
             .saturating_mul(2)
@@ -111,7 +117,30 @@ struct Now<H> {
 /// tests).
 struct Slabs<H> {
     counts: &'static Counts,
-    now: Option<Now<H>>,
+    now: [Option<Now<H>>; 2],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stream {
+    Unified,
+    Owned,
+    Uploaded,
+}
+
+impl Stream {
+    fn capacity(self) -> u64 {
+        if self == Self::Unified { HEAP } else { HEAP / 2 }
+    }
+
+    fn local(dedicated: u64, uma: bool, uploaded: bool) -> Self {
+        if uma || dedicated == 0 || dedicated > 8 << 30 {
+            Self::Unified
+        } else if uploaded {
+            Self::Uploaded
+        } else {
+            Self::Owned
+        }
+    }
 }
 
 /// Adapted from VODKA #1644 (larpcity/larp #6276, VictoryX-dev/Revive #110).
@@ -124,21 +153,23 @@ struct Placing<H> {
 impl<H: Clone> Slabs<H> {
     #[cfg(test)]
     fn place(&mut self, size: u64, make: impl FnOnce() -> Option<H>) -> Option<(H, u64, Placed)> {
-        self.place_with_gone(size, make).placed
+        self.place_with_gone(size, Stream::Unified, make).placed
     }
 
     /// A heap and an offset in it, never placed before, for a buffer of
     /// `size` bytes, made by `make` if the last does not hold it; `None`
     /// for a copy to commit on its own.
-    fn place_with_gone(&mut self, size: u64, make: impl FnOnce() -> Option<H>) -> Placing<H> {
+    fn place_with_gone(&mut self, size: u64, stream: Stream, make: impl FnOnce() -> Option<H>) -> Placing<H> {
         let mut out = Placing { placed: None, gone: None };
         if size == 0 || size > LARGEST {
             return out;
         }
         let bytes = size.next_multiple_of(ALIGN);
         let counts = self.counts;
-        if let Some(n) = self.now.as_mut()
-            && let Some((at, end)) = fit(n.next, bytes)
+        let capacity = stream.capacity();
+        let now = &mut self.now[usize::from(stream == Stream::Uploaded)];
+        if let Some(n) = now.as_mut()
+            && let Some((at, end)) = fit(n.next, bytes, n.book.capacity)
         {
             n.next = end;
             counts.live.fetch_add(bytes, Relaxed);
@@ -151,20 +182,20 @@ impl<H: Clone> Slabs<H> {
         }
         // Release the book before checking the budget. The last placed
         // copy, if any, still keeps its share of the accounting alive.
-        out.gone = self.now.take().map(|n| n.heap);
-        if !may_grow(counts.live.load(Relaxed), counts.kept.load(Relaxed), bytes) {
+        out.gone = now.take().map(|n| n.heap);
+        if !may_grow(counts.live.load(Relaxed), counts.kept.load(Relaxed), bytes, capacity) {
             return out;
         }
-        let Some((at, end)) = fit(0, bytes) else { return out };
+        let Some((at, end)) = fit(0, bytes, capacity) else { return out };
         let Some(heap) = make() else { return out };
-        counts.kept.fetch_add(HEAP, Relaxed);
-        let book = Arc::new(Book { counts });
+        counts.kept.fetch_add(capacity, Relaxed);
+        let book = Arc::new(Book { counts, capacity });
         counts.live.fetch_add(bytes, Relaxed);
         let placed = Placed {
             book: book.clone(),
             bytes,
         };
-        self.now = Some(Now {
+        *now = Some(Now {
             heap: heap.clone(),
             next: end,
             book,
@@ -181,8 +212,8 @@ static SHARED_COUNTS: Counts = Counts {
     live: AtomicU64::new(0),
     kept: AtomicU64::new(0),
 };
-static SLABS: Mutex<Slabs<ID3D12Heap>> = Mutex::new(Slabs { counts: &COUNTS, now: None });
-static SHARED: Mutex<Slabs<ID3D12Heap>> = Mutex::new(Slabs { counts: &SHARED_COUNTS, now: None });
+static SLABS: Mutex<Slabs<ID3D12Heap>> = Mutex::new(Slabs { counts: &COUNTS, now: [None, None] });
+static SHARED: Mutex<Slabs<ID3D12Heap>> = Mutex::new(Slabs { counts: &SHARED_COUNTS, now: [None, None] });
 
 /// Owned-copy slab placement defaults on (VGLALALA, vodka#1634).
 fn enabled() -> bool {
@@ -192,19 +223,41 @@ fn enabled() -> bool {
 
 /// A fresh range for an owned copy, or None to commit on its own.
 pub(crate) fn place(size: u64) -> Option<(ID3D12Heap, u64, Placed)> {
-    place_owned(&SLABS, size, enabled(), || make(false))
+    local_copy(size, false)
+}
+
+fn local_copy(size: u64, uploaded: bool) -> Option<(ID3D12Heap, u64, Placed)> {
+    if size == 0 || size > LARGEST {
+        return None;
+    }
+    // Only sample adapter properties once, outside the slab lock.
+    static STREAMS: std::sync::OnceLock<[Stream; 2]> = std::sync::OnceLock::new();
+    let streams = STREAMS.get_or_init(|| {
+        let Some(host) = crate::host::host() else { return [Stream::Unified; 2] };
+        static SPLIT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !crate::perf_flags::env_bool(&SPLIT, "LARP_SPLIT_COPY_SLABS", "separate small card copy heaps") {
+            return [Stream::Unified; 2];
+        }
+        let dedicated = host.adapter_memory();
+        let streams = [false, true].map(|kind| Stream::local(dedicated, host.uma, kind));
+        if streams[0] == Stream::Owned {
+            tracing::info!("host copies: separate 8 MiB local heaps for owned and uploaded buffers");
+        }
+        streams
+    });
+    let stream = streams[usize::from(uploaded)];
+    place_owned(&SLABS, size, enabled().then_some(stream), |capacity| make(false, capacity))
 }
 
 fn place_owned<H: Clone>(
     slabs: &Mutex<Slabs<H>>,
     size: u64,
-    enabled: bool,
-    make: impl FnOnce() -> Option<H>,
+    stream: Option<Stream>,
+    make: impl FnOnce(u64) -> Option<H>,
 ) -> Option<(H, u64, Placed)> {
-    if !enabled {
-        return None;
-    }
-    let out = slabs.lock().unwrap_or_else(|e| e.into_inner()).place_with_gone(size, make);
+    let stream = stream?;
+    let out = slabs.lock().unwrap_or_else(|e| e.into_inner())
+        .place_with_gone(size, stream, || make(stream.capacity()));
     drop(out.gone);
     out.placed
 }
@@ -218,9 +271,9 @@ pub(crate) fn shadow_buffer(size: u64, shared: bool) -> Option<(windows::Win32::
         return None;
     }
     let (heap, offset, placed) = if shared {
-        place_owned(&SHARED, size, true, || make(true))?
+        place_owned(&SHARED, size, Some(Stream::Unified), |capacity| make(true, capacity))?
     } else {
-        place(size)?
+        local_copy(size, true)?
     };
     let buffer = crate::host::host()?.uav_buffer_from(&heap, offset, size)?;
     if !crate::poolheap::hold(&buffer, &heap) {
@@ -246,11 +299,11 @@ fn properties(shared: bool) -> D3D12_HEAP_PROPERTIES {
     }
 }
 
-fn make(shared: bool) -> Option<ID3D12Heap> {
+fn make(shared: bool, capacity: u64) -> Option<ID3D12Heap> {
     let host = crate::host::host()?;
     let counts = if shared { &SHARED_COUNTS } else { &COUNTS };
     let desc = D3D12_HEAP_DESC {
-        SizeInBytes: HEAP,
+        SizeInBytes: capacity,
         Properties: properties(shared),
         Alignment: 0,
         Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
@@ -270,7 +323,7 @@ fn make(shared: bool) -> Option<ID3D12Heap> {
     tracing::debug!(
         shared,
         live_mb = counts.live.load(Relaxed) >> 20,
-        kept_mb = (counts.kept.load(Relaxed) + HEAP) >> 20,
+        kept_mb = (counts.kept.load(Relaxed) + capacity) >> 20,
         "host copies: a heap made for buffer copies"
     );
     Some(heap)
@@ -300,15 +353,15 @@ mod tests {
 
         for grow in [true, false] {
             let c = counts();
-            let slabs = Arc::new(Mutex::new(Slabs { counts: c, now: None }));
+            let slabs = Arc::new(Mutex::new(Slabs { counts: c, now: [None, None] }));
             let released = Arc::new(AtomicU64::new(0));
             let make = || Arc::new(Probe(Arc::downgrade(&slabs), released.clone()));
-            drop(place_owned(&slabs, ALIGN, true, || Some(make())).unwrap());
-            slabs.lock().unwrap().now.as_mut().unwrap().next = HEAP;
-            let next = place_owned(&slabs, ALIGN, true, || grow.then(make));
+            drop(place_owned(&slabs, ALIGN, Some(Stream::Unified), |_| Some(make())).unwrap());
+            slabs.lock().unwrap().now[0].as_mut().unwrap().next = HEAP;
+            let next = place_owned(&slabs, ALIGN, Some(Stream::Unified), |_| grow.then(make));
             assert_eq!(released.load(Relaxed), 1);
             assert_eq!(next.is_some(), grow);
-            assert_eq!(slabs.lock().unwrap().now.is_some(), grow);
+            assert_eq!(slabs.lock().unwrap().now[0].is_some(), grow);
             assert_eq!(c.kept.load(Relaxed), if grow { HEAP } else { 0 });
             assert_eq!(c.live.load(Relaxed), if grow { ALIGN } else { 0 });
         }
@@ -317,12 +370,12 @@ mod tests {
     #[test]
     fn failed_growth_preserves_outstanding_placements_and_allows_retry() {
         let c = counts();
-        let slabs = Mutex::new(Slabs { counts: c, now: None });
-        let old = place_owned(&slabs, ALIGN, true, || Some(1)).unwrap();
-        slabs.lock().unwrap().now.as_mut().unwrap().next = HEAP;
-        assert!(place_owned(&slabs, ALIGN, true, || None).is_none());
+        let slabs = Mutex::new(Slabs { counts: c, now: [None, None] });
+        let old = place_owned(&slabs, ALIGN, Some(Stream::Unified), |_| Some(1)).unwrap();
+        slabs.lock().unwrap().now[0].as_mut().unwrap().next = HEAP;
+        assert!(place_owned(&slabs, ALIGN, Some(Stream::Unified), |_| None).is_none());
         assert_eq!((c.kept.load(Relaxed), c.live.load(Relaxed)), (HEAP, ALIGN));
-        let new = place_owned(&slabs, ALIGN, true, || Some(2)).unwrap();
+        let new = place_owned(&slabs, ALIGN, Some(Stream::Unified), |_| Some(2)).unwrap();
         assert_eq!((new.0, new.1), (2, 0));
         assert_eq!(c.kept.load(Relaxed), 2 * HEAP);
         drop(old);
@@ -332,12 +385,12 @@ mod tests {
     #[test]
     fn disabled_copy_slabs_fall_back_without_allocating_or_consuming_a_range() {
         let c = counts();
-        let slabs = Mutex::new(Slabs { counts: c, now: None });
-        assert!(place_owned(&slabs, ALIGN, false, || unreachable!()).is_none());
-        assert!(place_owned(&slabs, ALIGN, true, || None).is_none());
-        let a = place_owned(&slabs, ALIGN, true, || Some(1u32)).unwrap();
-        assert!(place_owned(&slabs, ALIGN, false, || unreachable!()).is_none());
-        let b = place_owned(&slabs, ALIGN, true, || unreachable!()).unwrap();
+        let slabs = Mutex::new(Slabs { counts: c, now: [None, None] });
+        assert!(place_owned(&slabs, ALIGN, Some(Stream::Unified), |_| None).is_none());
+        assert!(place_owned(&slabs, ALIGN, None, |_| unreachable!()).is_none());
+        let a = place_owned(&slabs, ALIGN, Some(Stream::Unified), |_| Some(1u32)).unwrap();
+        assert!(place_owned(&slabs, ALIGN, None, |_| unreachable!()).is_none());
+        let b = place_owned(&slabs, ALIGN, Some(Stream::Unified), |_| unreachable!()).unwrap();
         assert_eq!((a.0, a.1, b.0, b.1), (1, 0, 1, ALIGN));
         assert_eq!((c.live.load(Relaxed), c.kept.load(Relaxed)), (2 * ALIGN, HEAP));
     }
@@ -355,25 +408,60 @@ mod tests {
         assert!(shadow_buffer(LARGEST + 1, false).is_none());
     }
 
+    fn fit_full(next: u64, size: u64) -> Option<(u64, u64)> {
+        fit(next, size, HEAP)
+    }
+
+    #[test]
+    fn compact_heaps_separate_lifetimes_and_keep_a_single_growth_budget() {
+        assert_eq!(Stream::local(8 << 30, false, false), Stream::Owned);
+        assert_eq!(Stream::local(8 << 30, false, true), Stream::Uploaded);
+        for (memory, uma) in [(0, false), (12 << 30, false), (512 << 20, true)] {
+            assert_eq!(Stream::local(memory, uma, true), Stream::Unified);
+        }
+        let c = counts();
+        let mut slabs = Slabs { counts: c, now: [None, None] };
+        let mut live = Vec::new();
+        for i in 0..8 {
+            for (stream, id) in [(Stream::Owned, 1), (Stream::Uploaded, 2)] {
+                let (heap, offset, placed) = slabs.place_with_gone(LARGEST, stream, || Some(id)).placed.unwrap();
+                assert_eq!((heap, offset), (id, i * LARGEST));
+                if stream == Stream::Owned {
+                    live.push(placed);
+                }
+            }
+        }
+        assert_eq!((c.live.load(Relaxed), c.kept.load(Relaxed)), (HEAP / 2, HEAP));
+        let failed = slabs.place_with_gone(ALIGN, Stream::Uploaded, || None);
+        assert!(failed.placed.is_none());
+        assert_eq!(failed.gone, Some(2));
+        assert_eq!(c.kept.load(Relaxed), HEAP / 2);
+        drop(slabs);
+        assert_eq!(c.kept.load(Relaxed), HEAP / 2);
+        drop(live);
+        assert_eq!((c.live.load(Relaxed), c.kept.load(Relaxed)), (0, 0));
+        assert!(!may_grow(0, SLACK, ALIGN, HEAP / 2));
+    }
+
     #[test]
     fn copies_are_placed_one_after_another_on_64_kib() {
-        assert_eq!(fit(0, 1), Some((0, ALIGN)));
-        assert_eq!(fit(ALIGN, 3 * ALIGN), Some((ALIGN, 4 * ALIGN)));
-        assert_eq!(fit(ALIGN + 1, ALIGN), Some((2 * ALIGN, 3 * ALIGN)));
+        assert_eq!(fit_full(0, 1), Some((0, ALIGN)));
+        assert_eq!(fit_full(ALIGN, 3 * ALIGN), Some((ALIGN, 4 * ALIGN)));
+        assert_eq!(fit_full(ALIGN + 1, ALIGN), Some((2 * ALIGN, 3 * ALIGN)));
     }
 
     #[test]
     fn a_copy_that_does_not_fit_asks_for_a_new_heap() {
-        assert_eq!(fit(HEAP - ALIGN, ALIGN), Some((HEAP - ALIGN, HEAP)));
-        assert_eq!(fit(HEAP - ALIGN, ALIGN + 1), None);
-        assert_eq!(fit(HEAP, 1), None);
-        assert_eq!(fit(u64::MAX - 1, ALIGN), None);
+        assert_eq!(fit_full(HEAP - ALIGN, ALIGN), Some((HEAP - ALIGN, HEAP)));
+        assert_eq!(fit_full(HEAP - ALIGN, ALIGN + 1), None);
+        assert_eq!(fit_full(HEAP, 1), None);
+        assert_eq!(fit_full(u64::MAX - 1, ALIGN), None);
     }
 
     #[test]
     fn the_largest_copy_fits_a_fresh_heap_many_times() {
         const { assert!(LARGEST <= HEAP / 16) };
-        assert_eq!(fit(0, LARGEST), Some((0, LARGEST)));
+        assert_eq!(fit_full(0, LARGEST), Some((0, LARGEST)));
     }
 
     #[test]
@@ -381,7 +469,7 @@ mod tests {
         let c = counts();
         let mut slabs = Slabs::<u32> {
             counts: c,
-            now: None,
+            now: [None, None],
         };
         let a = slabs.place(1, || Some(1)).unwrap();
         let b = slabs.place(ALIGN + 1, || unreachable!()).unwrap();
@@ -395,7 +483,7 @@ mod tests {
         assert_eq!(c.live.load(Relaxed), 0);
         // The heap placed in now is still kept.
         assert_eq!(c.kept.load(Relaxed), HEAP);
-        slabs.now = None;
+        slabs.now = [None, None];
         assert_eq!(c.kept.load(Relaxed), 0);
     }
 
@@ -408,7 +496,7 @@ mod tests {
         let c = counts();
         let mut slabs = Slabs::<u32> {
             counts: c,
-            now: None,
+            now: [None, None],
         };
         let mut alive: std::collections::BTreeMap<u32, Vec<Placed>> = Default::default();
         let mut forever = Vec::new();
