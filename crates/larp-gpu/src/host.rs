@@ -269,6 +269,8 @@ pub(crate) struct Host {
     /// The adapter the device is on, for its memory budget
     /// ([`Host::video_memory`]); `None` if the system does not name it.
     adapter: Option<IDXGIAdapter3>,
+    /// The selected device's architecture, independent of its dedicated reservation.
+    pub(crate) uma: bool,
     /// Use the unoptimized tiled-shadow shader on affected Blackwell drivers.
     shadow_od: bool,
 }
@@ -2034,7 +2036,7 @@ fn hardware_adapter(desc: &DXGI_ADAPTER_DESC1) -> bool {
         && (desc.VendorId, desc.DeviceId) != (0x1414, 0x8c)
 }
 
-type SelectedDevice = (ID3D12Device, IDXGIAdapter1, DXGI_ADAPTER_DESC1);
+type SelectedDevice = ((ID3D12Device, IDXGIAdapter1, DXGI_ADAPTER_DESC1), bool);
 
 /// Use the launcher's high-performance ordering. Older DXGI and some
 /// Wine versions only provide EnumAdapters1, in display order. Prefer
@@ -2083,9 +2085,9 @@ fn select_device(usage: HostUse) -> Result<SelectedDevice, DeviceFailure> {
 
 /// Keep the first usable integrated GPU only if no discrete one works.
 /// Stop creating devices as soon as a discrete one passes the checks.
-fn prefer_discrete<T>(usable: impl IntoIterator<Item = (T, bool)>) -> Option<T> {
+fn prefer_discrete<T>(usable: impl IntoIterator<Item = (T, bool)>) -> Option<(T, bool)> {
     let mut uma = None;
-    for (candidate, integrated) in usable {
+    for candidate @ (_, integrated) in usable {
         if !integrated {
             return Some(candidate);
         }
@@ -2099,10 +2101,10 @@ fn hybrid_adapter_selection_prefers_discrete_and_preserves_dxgi_order() {
     let amd_igpu = (0x1002, true);
     let nvidia = (0x10de, false);
     let radeon = (0x1002, false);
-    assert_eq!(prefer_discrete([amd_igpu, nvidia]), Some(0x10de));
-    assert_eq!(prefer_discrete([radeon, nvidia]), Some(0x1002));
-    assert_eq!(prefer_discrete([nvidia, radeon]), Some(0x10de));
-    assert_eq!(prefer_discrete([amd_igpu]), Some(0x1002));
+    assert_eq!(prefer_discrete([amd_igpu, nvidia]), Some(nvidia));
+    assert_eq!(prefer_discrete([radeon, nvidia]), Some(radeon));
+    assert_eq!(prefer_discrete([nvidia, radeon]), Some(nvidia));
+    assert_eq!(prefer_discrete([amd_igpu]), Some(amd_igpu));
     assert_eq!(prefer_discrete::<u32>([]), None);
 }
 
@@ -2324,7 +2326,7 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
                 ),
             }
         }
-        let (device, selected, desc) = select_device(usage)?;
+        let ((device, selected, desc), uma) = select_device(usage)?;
         let adapter = selected.cast::<IDXGIAdapter3>().ok();
         let nvidia = desc.VendorId == 0x10de;
         let amd = desc.VendorId == 0x1002;
@@ -2349,6 +2351,7 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
             vendor = format_args!("{:#06x}", desc.VendorId),
             device = format_args!("{:#06x}", desc.DeviceId),
             vram_mib = desc.DedicatedVideoMemory >> 20,
+            uma,
             rdna2,
             "host device: selected hardware adapter"
         );
@@ -2456,6 +2459,7 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
             messages,
             presenter: Mutex::new(None),
             adapter,
+            uma,
             shadow_od,
         })
     }
@@ -16851,18 +16855,7 @@ impl Host {
     /// PC's memory shared with the card (where the system moves what does
     /// not fit on the card).
     pub(crate) fn video_memory(&self) -> Option<[u64; 4]> {
-        let adapter = self.adapter.as_ref()?;
-        let mut own = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
-        let mut shared = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
-        // SAFETY: plain queries that fill our structures.
-        unsafe {
-            adapter
-                .QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut own)
-                .ok()?;
-            adapter
-                .QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &mut shared)
-                .ok()?;
-        }
+        let [[budget, used, ..], [shared_budget, shared_used, ..]] = self.video_memory_groups()?;
         // The card's budget moved by 256 MB or more since the last look:
         // said at once, with what was in use at the last look, so the log
         // has the moment. (It fell from 11,242 MB to some 10,300 MB with
@@ -16870,21 +16863,21 @@ impl Host {
         // seconds later, was the first to show it. We reserve nothing
         // and make the swap chain once, at the start.)
         static LAST: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
-        let now = [own.Budget, own.CurrentUsage, shared.CurrentUsage];
+        let now = [budget, used, shared_used];
         let last = [0, 1, 2].map(|i| LAST[i].swap(now[i], Ordering::Relaxed));
-        if last[0] != 0 && last[0].abs_diff(own.Budget) >= (256u64 << 20) {
+        if last[0] != 0 && last[0].abs_diff(budget) >= (256u64 << 20) {
             tracing::debug!(
                 "card memory: the system changed its budget from {} MB to {} MB (frame {}); at the last look {} MB of \
                  the card's and {} MB of the PC's shared memory were in use",
                 last[0] >> 20,
-                own.Budget >> 20,
+                budget >> 20,
                 crate::frame::current(),
                 last[1] >> 20,
                 last[2] >> 20
             );
             self.log_video_memory("right after that change");
         }
-        Some([own.Budget, own.CurrentUsage, shared.Budget, shared.CurrentUsage])
+        Some([budget, used, shared_budget, shared_used])
     }
 
     /// Whether the host adapter is an AMD one (VendorId 0x1002): the alias
@@ -16917,9 +16910,13 @@ impl Host {
             adapter
                 .QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut own)
                 .ok()?;
-            adapter
-                .QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &mut shared)
-                .ok()?;
+            // On UMA the shared physical pool is LOCAL. A missing non-local
+            // segment must not invalidate the only budget the pager can use.
+            if !self.uma {
+                adapter
+                    .QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &mut shared)
+                    .ok()?;
+            }
         }
         let all = |m: &DXGI_QUERY_VIDEO_MEMORY_INFO| {
             [m.Budget, m.CurrentUsage, m.AvailableForReservation, m.CurrentReservation]

@@ -443,9 +443,17 @@ fn auto_category_target(asked: u64, process_budget: u64, physical: u64, nvidia_w
 /// [`auto_category_target`]'s most on a discrete NVIDIA card under Wine.
 const NVIDIA_WINE_MOST: u64 = 3000 << 20;
 
+/// A UMA adapter's dedicated bytes can be just a small firmware reservation.
+/// Use its effective local budget once, without adding shared bytes. A missing
+/// budget leaves the title's categories alone. Explicit targets always win.
+fn streaming_target(asked: u64, process: u64, dedicated: u64, uma: bool, nvidia_wine: bool) -> u64 {
+    let capacity = if uma { process } else { dedicated };
+    auto_category_target(asked, process, capacity, !uma && nvidia_wine)
+}
+
 /// The target the launch asked for (`larp run --stream-budget`) lowers
 /// the category budgets in its ratio to the console pool. Where the
-/// launch asked for none and the adapter's dedicated
+/// launch asked for none and the adapter's effective
 /// memory is under 10 GiB, a third of the smaller of that and the
 /// process's card budget is used instead ([`auto_category_target`]).
 ///
@@ -467,11 +475,20 @@ const NVIDIA_WINE_MOST: u64 = 3000 << 20;
 fn lower_categories() {
     let asked = ASKED.load(Relaxed) & !0xFFFF;
     let source = if asked != 0 { "--stream-budget" } else { "auto for this card's memory" };
-    let physical = crate::host::host().map_or(0, |h| h.adapter_memory());
+    let host = crate::host::host();
+    let uma = host.is_some_and(|h| h.uma);
+    let physical = host.map_or(0, |h| h.adapter_memory());
     let process = crate::cardmem::figures().map_or(0, |f| f.budget);
     // Apply PR #746 only to a discrete NVIDIA adapter under Wine.
     let nvidia_wine = physical != 0 && crate::host::on_wine() && larp_shader::emit::host_nvidia();
-    let asked = auto_category_target(asked, process, physical, nvidia_wine);
+    let asked = streaming_target(asked, process, physical, uma, nvidia_wine);
+    if uma {
+        tracing::info!(
+            dedicated_mib = physical >> 20, budget_mib = process >> 20,
+            target_mib = asked >> 20, source,
+            "streamed memory: UMA category target (zero keeps native categories)"
+        );
+    }
     if asked == 0 {
         return;
     }
@@ -2346,6 +2363,22 @@ mod tests {
             assert_eq!(unsafe { (t.0.starved as *const u8).read() }, 0);
             assert_eq!(map, before);
         });
+    }
+
+    #[test]
+    fn uma_streaming_uses_local_budget_and_preserves_overrides() {
+        for dedicated in [0, 128 << 20, 512 << 20, 8 << 30] {
+            assert_eq!(streaming_target(0, 6 << 30, dedicated, true, false), 2 << 30);
+            assert_eq!(streaming_target(0, 0, dedicated, true, false), 0);
+            assert_eq!(streaming_target(0, 12 << 30, dedicated, true, true), 0);
+            assert_eq!(streaming_target(768 << 20, 0, dedicated, true, false), 768 << 20);
+        }
+        for wine in [false, true] {
+            for dedicated in [0, 8 << 30, 12 << 30] {
+                assert_eq!(streaming_target(0, 11 << 30, dedicated, false, wine),
+                    auto_category_target(0, 11 << 30, dedicated, wine));
+            }
+        }
     }
 
     #[test]
