@@ -9,9 +9,9 @@
 //! microseconds.
 //!
 //! On discrete cards with up to 8 GiB, uploaded buffer objects and GPU-owned
-//! copies have separate 8 MiB rolling heaps. A survivor from one stream can
+//! copies have separate rolling heaps. A survivor from one stream can
 //! no longer pin a whole 16 MiB heap from the other. Both use the same lock
-//! and growth budget. Shared buffers and larger cards keep 16 MiB heaps.
+//! and growth budget. Only a tight growth budget calls for a half heap.
 //!
 //! A copy is placed at the next free offset of its stream's last heap, and a
 //! range is never placed twice: a heap is zeroed when it is made, so a copy
@@ -128,8 +128,16 @@ enum Stream {
 }
 
 impl Stream {
-    fn capacity(self) -> u64 {
-        if self == Self::Unified { HEAP } else { HEAP / 2 }
+    // The usual 16 MiB amortizes driver calls on long streaming bursts.
+    // Use a smaller final heap only if the full one would be refused.
+    fn capacity(self, live: u64, kept: u64, bytes: u64) -> Option<u64> {
+        if may_grow(live, kept, bytes, HEAP) {
+            Some(HEAP)
+        } else if self != Self::Unified && may_grow(live, kept, bytes, HEAP / 2) {
+            Some(HEAP / 2)
+        } else {
+            None
+        }
     }
 
     fn local(dedicated: u64, uma: bool, uploaded: bool) -> Self {
@@ -153,20 +161,19 @@ struct Placing<H> {
 impl<H: Clone> Slabs<H> {
     #[cfg(test)]
     fn place(&mut self, size: u64, make: impl FnOnce() -> Option<H>) -> Option<(H, u64, Placed)> {
-        self.place_with_gone(size, Stream::Unified, make).placed
+        self.place_with_gone(size, Stream::Unified, |_| make()).placed
     }
 
     /// A heap and an offset in it, never placed before, for a buffer of
     /// `size` bytes, made by `make` if the last does not hold it; `None`
     /// for a copy to commit on its own.
-    fn place_with_gone(&mut self, size: u64, stream: Stream, make: impl FnOnce() -> Option<H>) -> Placing<H> {
+    fn place_with_gone(&mut self, size: u64, stream: Stream, make: impl FnOnce(u64) -> Option<H>) -> Placing<H> {
         let mut out = Placing { placed: None, gone: None };
         if size == 0 || size > LARGEST {
             return out;
         }
         let bytes = size.next_multiple_of(ALIGN);
         let counts = self.counts;
-        let capacity = stream.capacity();
         let now = &mut self.now[usize::from(stream == Stream::Uploaded)];
         if let Some(n) = now.as_mut()
             && let Some((at, end)) = fit(n.next, bytes, n.book.capacity)
@@ -183,11 +190,11 @@ impl<H: Clone> Slabs<H> {
         // Release the book before checking the budget. The last placed
         // copy, if any, still keeps its share of the accounting alive.
         out.gone = now.take().map(|n| n.heap);
-        if !may_grow(counts.live.load(Relaxed), counts.kept.load(Relaxed), bytes, capacity) {
+        let Some(capacity) = stream.capacity(counts.live.load(Relaxed), counts.kept.load(Relaxed), bytes) else {
             return out;
-        }
+        };
         let Some((at, end)) = fit(0, bytes, capacity) else { return out };
-        let Some(heap) = make() else { return out };
+        let Some(heap) = make(capacity) else { return out };
         counts.kept.fetch_add(capacity, Relaxed);
         let book = Arc::new(Book { counts, capacity });
         counts.live.fetch_add(bytes, Relaxed);
@@ -241,7 +248,7 @@ fn local_copy(size: u64, uploaded: bool) -> Option<(ID3D12Heap, u64, Placed)> {
         let dedicated = host.adapter_memory();
         let streams = [false, true].map(|kind| Stream::local(dedicated, host.uma, kind));
         if streams[0] == Stream::Owned {
-            tracing::info!("host copies: separate 8 MiB local heaps for owned and uploaded buffers");
+            tracing::info!("host copies: separate local heaps for owned and uploaded buffers");
         }
         streams
     });
@@ -257,7 +264,7 @@ fn place_owned<H: Clone>(
 ) -> Option<(H, u64, Placed)> {
     let stream = stream?;
     let out = slabs.lock().unwrap_or_else(|e| e.into_inner())
-        .place_with_gone(size, stream, || make(stream.capacity()));
+        .place_with_gone(size, stream, make);
     drop(out.gone);
     out.placed
 }
@@ -422,25 +429,35 @@ mod tests {
         let c = counts();
         let mut slabs = Slabs { counts: c, now: [None, None] };
         let mut live = Vec::new();
-        for i in 0..8 {
+        for i in 0..16 {
             for (stream, id) in [(Stream::Owned, 1), (Stream::Uploaded, 2)] {
-                let (heap, offset, placed) = slabs.place_with_gone(LARGEST, stream, || Some(id)).placed.unwrap();
+                let (heap, offset, placed) = slabs.place_with_gone(LARGEST, stream, |size| { assert_eq!(size, HEAP); Some(id) }).placed.unwrap();
                 assert_eq!((heap, offset), (id, i * LARGEST));
                 if stream == Stream::Owned {
                     live.push(placed);
                 }
             }
         }
-        assert_eq!((c.live.load(Relaxed), c.kept.load(Relaxed)), (HEAP / 2, HEAP));
-        let failed = slabs.place_with_gone(ALIGN, Stream::Uploaded, || None);
+        assert_eq!((c.live.load(Relaxed), c.kept.load(Relaxed)), (HEAP, HEAP * 2));
+        let failed = slabs.place_with_gone(ALIGN, Stream::Uploaded, |_| None);
         assert!(failed.placed.is_none());
         assert_eq!(failed.gone, Some(2));
-        assert_eq!(c.kept.load(Relaxed), HEAP / 2);
+        assert_eq!(c.kept.load(Relaxed), HEAP);
         drop(slabs);
-        assert_eq!(c.kept.load(Relaxed), HEAP / 2);
+        assert_eq!(c.kept.load(Relaxed), HEAP);
         drop(live);
         assert_eq!((c.live.load(Relaxed), c.kept.load(Relaxed)), (0, 0));
-        assert!(!may_grow(0, SLACK, ALIGN, HEAP / 2));
+        assert_eq!(Stream::Owned.capacity(0, SLACK, ALIGN), None);
+        let kept = SLACK - HEAP / 2;
+        assert_eq!(Stream::Unified.capacity(0, kept, ALIGN), None);
+        assert_eq!(Stream::Uploaded.capacity(0, kept, ALIGN), Some(HEAP / 2));
+        c.kept.store(kept, Relaxed);
+        let mut tight = Slabs { counts: c, now: [None, None] };
+        let piece = tight.place_with_gone(ALIGN, Stream::Uploaded, Some).placed.unwrap();
+        assert_eq!(piece.0, HEAP / 2);
+        assert_eq!(c.kept.load(Relaxed), SLACK);
+        drop((piece, tight));
+        assert_eq!(c.kept.load(Relaxed), kept);
     }
 
     #[test]
