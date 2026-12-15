@@ -4,7 +4,7 @@
 
 Toddy targets smoother frame delivery on the **Series X profile**. It reduces repeated CPU work in Direct3D 12 command recording, texture streaming and ray tracing while keeping the selected graphics profile intact. For players testing mouse responsiveness, it also includes experimental Reflex 2 Frame Warp controls.
 
-[Changes from Vodka](#what-changed-from-vodka-v071) · [Build on Windows](#build-on-windows) · [Benchmark results](#performance-vs-vodka-v071) · [Report an issue](https://github.com/borxR/Toddy/issues)
+[Changes from Vodka](#what-changed-from-vodka-v071) · [Build on Windows](#build-on-windows) · [Benchmark results](#performance-vs-vodka-v075) · [Report an issue](https://github.com/borxR/Toddy/issues)
 
 > **[Download Toddy for Windows](https://github.com/borxR/Toddy/releases/latest)** · Choose **Toddy-win64.zip** for standard x64 or **Toddy-Zen3.zip** for a Zen 3 CPU. Verify the download against **SHA256SUMS.txt** before extracting. Supply your own legally obtained game files. This repository contains no game data, saves or proprietary runtime DLLs. Toddy is independent of the game's developer and publisher.
 
@@ -16,6 +16,29 @@ Extract the complete build into its own folder, including the shader binding fil
 - The ray-tracing path reuses barrier storage across a build batch while ordering overlapping result and scratch ranges. Texture uploads still use the page-offset copy fix.
 - Frame Warp Build 21 replaces the older draw-ahead and TrueKeys settings. To install the optional NVIDIA 310.7 component, use **System → Get Runtimes**.
 - For a Ryzen 7 5700X3D and RTX 3070 8 GB, start with the Zen 3 build, Series X profile and your existing resolution. This build makes no automatic reduction to texture quality or ray tracing. Check frame times and VRAM over the same route before changing settings.
+
+## Performance vs Vodka v0.7.5
+
+On a Ryzen 7 5700X3D, Toddy took **44.5% less time to check 100,000 pipeline histories** and **86.0% less time to detile small mip levels**. At 128×128 and 1080p, most differences were under 1%. These are CPU microbenchmarks. We have no measured gameplay FPS or frame pacing improvement yet.
+
+| Workload | Vodka 0.7.5 | Toddy 0.7.5 | Time change |
+|---|---:|---:|---:|
+| 64×64 linear detile | 0.3262 µs | 0.1623 µs | −50.2% |
+| 128×128 linear detile | 1.0656 µs | 1.0613 µs | −0.4% |
+| 128×128 detile, 16-byte offset | 1.2722 µs | 1.2751 µs | +0.2% |
+| 1080p linear tile | 154.0650 µs | 154.9333 µs | +0.6% |
+| 1080p linear detile | 154.8433 µs | 154.8483 µs | 0.0% |
+| Small mip tile | 15.4450 µs | 2.8743 µs | −81.4% |
+| Small mip detile | 14.5095 µs | 2.0313 µs | −86.0% |
+| 100,000 pipeline history checks | 28.10 ms | 15.59 ms | −44.5% |
+| Synthetic scheduler, four queues | 112.8 ns | 99.5 ns | −11.8% |
+
+Both implementations used Zen 3 compiler settings. Each figure is the median of 60 paired samples across three runs with alternating order. The texture tests checked identical output using shared buffers. The scheduler test used mock reads and checked request order. It excludes storage I/O, lock contention and decompression. The standard and Zen 3 downloads have not been benchmarked against each other.
+
+[All 17 comparisons](benchmarks/075/Performance.md) · [Texture and pipeline samples](benchmarks/075/textures.csv) · [Queue samples](benchmarks/075/queues.csv)
+
+<details>
+<summary>Historical results for v0.7.1</summary>
 
 ## Performance vs Vodka v0.7.1
 
@@ -62,6 +85,8 @@ cargo fetch --locked
 $env:RUSTFLAGS = "-C target-cpu=znver3"
 1..3 | ForEach-Object { python benchmark.py > "run$_.csv" }
 ```
+
+</details>
 
 </details>
 
