@@ -101,22 +101,22 @@ Rank runs by 1% low within matching hardware and settings. Keep different profil
 
 ## Source and credits
 
-**[Download the matching 0.7.5 source ZIP](https://github.com/borxR/Toddy/releases/download/v0.7.5/Toddy-source-0.7.5.zip)** for runtime commit `e7c6141b9e4d`. GitHub’s automatic source archives for the original tag contain older code. Use the named ZIP to inspect the release.
+Both Windows builds use [commit `e7c6141b9e4d`](https://github.com/borxR/Toddy/commit/e7c6141b9e4d91d8c1cf64e4f8cd4521d734a26f). [Download the matching 0.7.5 source ZIP](https://github.com/borxR/Toddy/releases/download/v0.7.5/Toddy-source-0.7.5.zip) or check out that commit to inspect the release. If your local `v0.7.5` tag resolves to `09bf106e`, it still points to 0.7.1.
 
 <details>
 <summary>Build on Windows</summary>
 
-Install Git, Rust via rustup, Visual Studio C++ x64 Build Tools with the Windows SDK, DXC, Node.js 24, pnpm 11 and WebView2. Extract the source to a new directory. The packaging script requires a clean Git checkout. To build a local package from the extracted source, initialize the folder and commit the source first.
+Install Git, Rust via rustup, Visual Studio C++ x64 Build Tools with the Windows SDK, DXC, Node.js 24, pnpm 11 and WebView2. The packaging script requires a clean Git checkout. To build the 0.7.5 release from a fresh clone, run the following in PowerShell.
 
 ```powershell
-git init
-git add .
-git commit -m "Import Toddy 0.7.5 source"
+git clone https://github.com/borxR/Toddy.git Toddy-0.7.5
+Set-Location Toddy-0.7.5
+git switch --detach e7c6141b9e4d91d8c1cf64e4f8cd4521d734a26f
 .\scripts\check.ps1
 .\scripts\build-release.ps1 -SkipInstaller
 ```
 
-The local package uses your new commit ID. Compiler versions can affect shader hashes.
+Local builds receive a new build timestamp. Compiler versions can affect shader hashes.
 
 </details>
 
