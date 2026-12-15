@@ -1,114 +1,125 @@
-# Toddy
+<p align="center">
+  <img src="docs/toddy-banner.svg" width="100%" alt="Toddy — Xbox Series compatibility layer for Windows x64">
+</p>
 
-**An independent Windows x64 build of the Xbox Series compatibility layer, based on Vodka v0.7.1.**
+<p align="center">
+  <strong>Toddy 0.7.5</strong> · An independent Windows build focused on texture streaming, frame timing and memory use.
+</p>
 
-Toddy targets smoother frame delivery on the **Series X profile**. It reduces repeated CPU work in Direct3D 12 command recording, texture streaming and ray tracing while keeping the selected graphics profile intact. For players testing mouse responsiveness, it also includes experimental Reflex 2 Frame Warp controls.
+<p align="center">
+  <a href="https://github.com/borxR/Toddy/releases/download/v0.7.5/Toddy-win64.zip"><img src="docs/toddy-win64.svg" width="42%" alt="Download Toddy 0.7.5 for Windows x64"></a>
+  &nbsp;
+  <a href="https://github.com/borxR/Toddy/releases/download/v0.7.5/Toddy-Zen3.zip"><img src="docs/toddy-zen3.svg" width="42%" alt="Download Toddy 0.7.5 for AMD Zen 3"></a>
+</p>
 
-[Changes from Vodka](#what-changed-from-vodka-v071) · [Build on Windows](#build-on-windows) · [Benchmark results](#performance-vs-vodka-v071) · [Report an issue](https://github.com/borxR/Toddy/issues)
+<p align="center">
+  <a href="https://github.com/borxR/Toddy/releases/tag/v0.7.5">Release notes</a> ·
+  <a href="https://github.com/borxR/Toddy/releases/download/v0.7.5/SHA256SUMS.txt">SHA-256 checksums</a> ·
+  <a href="#uma-and-low-memory">UMA guide</a> ·
+  <a href="#performance">Benchmarks</a> ·
+  <a href="#community-results">Share a result</a>
+</p>
 
-> **[Download Toddy for Windows](https://github.com/borxR/Toddy/releases/latest)** · Choose **Toddy-win64.zip** for standard x64 or **Toddy-Zen3.zip** for a Zen 3 CPU. Verify the download against **SHA256SUMS.txt** before extracting. Supply your own legally obtained game files. This repository contains no game data, saves or proprietary runtime DLLs. Toddy is independent of the game's developer and publisher.
+**Choose Windows x64 if you’re unsure.** It supports x86-64-v3 CPUs. Choose **AMD Zen 3** for processors such as the Ryzen 7 5700X3D. Both builds offer the same graphics settings. Automatic updates install the standard build, so use the Zen 3 ZIP for each upgrade if you want to keep that tuning.
 
-## Performance vs Vodka v0.7.1
+## Quick start
 
-On a **Ryzen 7 5700X3D**, the 128×128 linear detile at a 16-byte page offset took **17.446 µs before the fix and 1.294 µs after it** (92.6% less time). Both Toddy versions used the same memory addresses. This comparison isolates the slow case. The table below compares the fixed build with stock Vodka.
+1. Verify your ZIP against the checksums above. Extract the **entire archive** to a writable folder. Keep `Toddy.exe`, `Toddy-Launcher.exe` and `shader-replace` together.
+2. Start **Toddy-Launcher.exe**, select your legally obtained game files and open **System → Get Runtimes**. The downloads exclude game files, saves and proprietary runtime DLLs.
+3. Run **Prepare Shaders** once if you are coming from 0.7.1. Keep your existing cache. A complete VSH5 cache from 0.7.2–0.7.4 can be reused.
+4. Start with frame generation and Frame Warp off. Check a familiar route before turning on optional features. For isolated settings, create an empty `Toddy-portable.txt` beside the launcher before first use.
 
-**Correction.** The earlier +186.3% result used different output buffers for each build. Allocation alignment affected the comparison. The new test shares buffers, controls page offsets and reports the 128×128 detile at four placements. For packed slices up to 64 KiB, Toddy now keeps the row loop when the destination starts 1–31 bytes ahead of the source modulo 4096. Other eligible slices still use one bulk copy.
+## UMA and low memory
 
-These CPU microbenchmarks measure texture conversion and pipeline bookkeeping in isolation. **Gameplay FPS, frame pacing, VRAM use and input latency remain unmeasured in a matched comparison.** The percentages below cannot be applied to a whole frame.
+With **unified memory architecture (UMA)**, the CPU and integrated GPU use the same physical RAM. A 16 GB laptop showing 8 GB of shared GPU memory still has 16 GB total. A larger GPU allocation leaves less room for Windows, the game and shader preparation.
 
-| Workload | Vodka v0.7.1 | Toddy | Time change ↓ |
-| --- | ---: | ---: | ---: |
-| 64×64 linear · tile | 301.7 ns | 162.8 ns | -46.1% |
-| 64×64 linear · detile | 328.0 ns | 165.9 ns | -49.4% |
-| 128×128 linear · tile | 1.090 µs | 1.085 µs | -0.5% |
-| 128×128 linear · detile | 1.087 µs | 1.080 µs | -0.6% |
-| 128×128 linear · detile · 16B | 1.311 µs | 1.311 µs | +0.0% |
-| 128×128 linear · detile · 32B | 1.075 µs | 1.079 µs | +0.3% |
-| 128×128 linear · detile · 48B | 1.203 µs | 1.155 µs | -4.0% |
-| 1920×1080 linear · tile | 155.987 µs | 156.127 µs | +0.1% |
-| 1920×1080 linear · detile | 162.483 µs | 162.307 µs | -0.1% |
-| 64×64 mip tail · tile | 14.145 µs | 2.925 µs | -79.3% |
-| 64×64 mip tail · detile | 12.659 µs | 2.127 µs | -83.2% |
-| 100k pipeline history probes | 29.08 ms | 16.27 ms | -44.0% |
-| 100k quad keys | 23.05 ms | 13.65 ms | -40.8% |
+| Hardware | Where to start | What to watch |
+| --- | --- | --- |
+| Integrated GPU or handheld with shared RAM | Keep **Texture cache** on Auto. Leave both memory budgets at Default. | Available RAM and shared GPU use during a busy drive. Compatibility depends on the GPU and driver. |
+| Dedicated GPU with 8 GB VRAM and 16 GB RAM | Try your preferred Series X settings. Keep the same resolution for comparisons. | Dedicated VRAM and available system RAM separately. An RTX 3070 has its own VRAM. |
+| Laptop with two GPUs | Confirm that **Toddy.exe** uses the intended adapter in Task Manager. | Check the GPU engine during play before changing budgets. |
 
-Lower times are better. A negative change means less time spent. Each percentage compares the unrounded medians using `(Toddy / Vodka − 1) × 100`.
+### When available memory runs low
+
+1. **Measure first.** In Task Manager → Performance → Memory, note **Available** and **Committed** before launch and during the same route. For a reading of 22/24 GB committed, only 2 GB of commit capacity remains. Also check the GPU memory graphs.
+2. **Free memory without changing the image.** Close unused browsers, captures and overlays. Let shader preparation finish. Review **System → PC recommendations** if Windows is close to its commit limit. A page file helps with commit capacity but cannot provide RAM bandwidth.
+3. **Test one cache change.** If Auto retains too much, try **Texture cache = 128 MiB** and restart. This limits retained textures only. Auto already uses a 128–512 MiB range, so you might see no change. If texture reloads or stalls increase, clear the field to restore Auto.
+4. **Keep the tradeoffs visible.** Leave **Stream Budget** and **Video memory limit** at Default while testing. The **DirectStorage Cache Cap** controls disk space. If memory errors persist, test frame generation off, then try a lower resolution or texture detail only if you accept the quality change.
 
 <details>
-<summary>Method, raw data and reproduction steps</summary>
+<summary>How Toddy 0.7.5 responds to memory pressure</summary>
 
-**Test system** — AMD Ryzen 7 5700X3D, Windows 11 Pro, Rust 1.98.1, release mode targeting Zen 3. Tested December 14, 2026.
+The runtime checks remaining Windows commit capacity and available physical memory. When either falls below 2 GiB, Toddy requests reclamation of retained pages and reduces spare upload heaps. Below 1 GiB it targets zero spare upload heaps. It leaves this low-memory state when both readings recover to at least 3 GiB. Resources in active use can still consume memory.
 
-The [benchmark](benchmark.py) compiles the texture modules and pipeline helpers from [Vodka 0585b40](https://github.com/skuza-oss/vodka/commit/0585b4086b34ce767e0e2e16274ddab240ceba9a) and [Toddy 3cc11c8](https://github.com/borxR/Toddy/commit/3cc11c831f00261e0ac9384831e4b81b195fceb7) into one executable. It checks output equality before timing, reuses buffers and alternates execution order. Each of three runs discards four warm-up rounds and records 20 paired rounds per workload. The table reports the median of 60 batch-average times per version. [Download all 840 paired samples](benchmark-results.csv).
-
-- The baseline is stock Vodka except for the separate `previous_vs_fixed_16B` case, which uses [pre-fix Toddy](https://github.com/borxR/Toddy/commit/3eb9fdd617cb6aa40196ac714ed869315e4cb7ae). Texture buffers begin on 4 KiB boundaries unless a destination offset is shown.
-- Textures use four bytes per texel. Tile converts rows to texture storage and detile reverses the operation. The mip-tail test uses level 6 of a 4096×4096 texture with 13 levels and the `SW_64KB_S` layout. Each time covers only that 64×64 level.
-- Pipeline tests time a whole batch of 100,000 synthetic 32-character keys. The history test preloads every 20th variant key and every 17th base key into separate sets.
-- Run from a full clone with Python 3.10+, Git, Rust and the Windows build tools. Fetch dependencies once before the offline benchmark. Each invocation produces one run.
-
-```powershell
-cargo fetch --locked
-$env:RUSTFLAGS = "-C target-cpu=znver3"
-1..3 | ForEach-Object { python benchmark.py > "run$_.csv" }
-```
+These thresholds govern cache trimming. They are neither minimum system requirements nor a guarantee that the Series X profile fits. A brief frame-time spike alone cannot diagnose memory pressure.
 
 </details>
 
-## What changed from Vodka v0.7.1
+## Performance
 
-The starting point is [Vodka v0.7.1](https://github.com/skuza-oss/vodka/commit/0585b4086b34). The [combined source](https://github.com/borxR/vodka/tree/3eb9fdd617cb6aa40196ac714ed869315e4cb7ae) changes 40 files relative to that release. The table describes what changed in the code. Measured FPS and latency differences are still open questions.
+On a **Ryzen 7 5700X3D**, Toddy used **44.5% less CPU time** for 100,000 pipeline history checks and **86.0% less** for small mip detiling. At 1080p, texture timings changed by less than 1%.
 
-| Area | What Toddy changes | Why it matters |
-| --- | --- | --- |
-| Texture uploads | Batches contiguous rows and small mip levels, then submits slices of the resolved copy batch. | Reduces individual copies and temporary allocations during streaming. |
-| GPU memory | Checks streamed block releases against committed pages. | Guards against incorrect memory accounting when resources are released. |
-| Texture barriers | Clears eligible discarded textures before shader access and checks for overlapping transitions. | Protects against reading undefined texture contents. |
-| Command recording | Reuses the cached Direct3D 12 command list interface for additional operations. | Avoids repeated interface queries when recording commands. |
-| Ray tracing | Keeps small address lists inline, speeds up ordered range searches and reads post-build requests once. | Cuts allocation and lookup work when preparing acceleration structures. |
-| Pipeline cache | Avoids redundant disk cache copies and reuses storage for quad history lookups. | Reduces copying and temporary strings during pipeline setup. |
-| Camera response | Extends Vodka's existing Frame Warp support with Build 12, adjustable draw ahead, reach and optional TrueKeys input. | Lets players tune camera response independently of rendered FPS. |
-| Launcher | Adds translations across 12 locales for the new controls and 5× / 6× frame generation labels. | Keeps settings readable across languages. Available ratios depend on hardware and runtime support. |
+![Texture CPU timings. 64×64 detiling took 50.2% less time. 128×128 detiling was nearly unchanged.](docs/toddy-textures.svg)
 
-## Build on Windows
+![Pipeline and queue CPU timings. Synthetic scheduling took 10.8% to 17.2% less time.](docs/toddy-queues.svg)
 
-Use Windows 10 or 11 x64, an AVX2-capable x86-64-v3 CPU and a Direct3D 12 GPU supporting Shader Model 6.6, enhanced barriers, Resource Binding Tier 3 and 32-lane waves. Hardware ray tracing requires DXR. Radeon support is experimental.
+Both implementations used Zen 3 compiler settings. Each comparison uses the median of 60 paired samples across three runs. Texture tests checked identical output. Synthetic queue tests excluded disk I/O, lock contention and decompression.
 
-Install Git, Rust through rustup, Visual Studio C++ x64 Build Tools with the Windows SDK, an x64 DirectX Shader Compiler, Node.js 24, pnpm 11 and WebView2. Run these commands in PowerShell.
+**Gameplay FPS, UMA performance and the difference between the two downloads remain unmeasured.** The charts compare CPU operations in Toddy and Vodka 0.7.5.
+
+[All 17 comparisons](docs/Performance.md) · [Texture and pipeline data](docs/textures.csv) · [Queue data](docs/queues.csv) · [Earlier 0.7.1 results](https://github.com/borxR/Toddy/blob/09bf106e4349ce6ce2998808362622eae8760892/README.md)
+
+## Hardware and features
+
+| Component | Requirements and current status |
+| --- | --- |
+| System | Windows 10 or 11 x64 and an x86-64-v3 CPU with AVX2 |
+| Graphics | Direct3D 12, enhanced barriers, Shader Model 6.6, Resource Binding Tier 3 and 32-lane waves. Hardware ray tracing requires DXR. |
+| NVIDIA | Optional Reflex 2 Frame Warp Build 21. Install the Late Warp component through **Get Runtimes** and enable it under **F10 → Picture**. Check HUD edges during quick turns. |
+| AMD and Intel | Radeon support is experimental. Intel graphics and UMA gameplay still need independent testing. A CPU-specific download does not change GPU requirements. |
+
+## Community results
+
+[Submit a benchmark](https://github.com/borxR/Toddy/issues/new?title=%5BBenchmark%5D%20Toddy%200.7.5&body=CPU%20and%20GPU%3A%0ARAM%20and%20VRAM%20or%20UMA%3A%0ABuild%20and%20driver%3A%0AProfile%2C%20resolution%2C%20upscaling%2C%20RT%20and%20frame%20cap%3A%0ARoute%20and%20three%20runs%3A%0AMedian%20FPS%2C%201%25%20low%20and%20p99%20frame%20time%3A%0ALowest%20available%20RAM%20and%20peak%20GPU%20memory%3A%0AVisual%20issues%3A) · [Browse submitted runs](https://github.com/borxR/Toddy/issues?q=is%3Aissue%20%22%5BBenchmark%5D%22%20in%3Atitle) · [Report a bug](https://github.com/borxR/Toddy/issues)
+
+For a fair comparison, warm the shader cache, disable frame generation and repeat the same route three times. Match the save, resolution, profile, upscaler, driver and frame cap. Remove usernames and private paths from logs.
+
+### Community leaderboard
+
+| Comparison group | Median FPS | 1% low | Peak GPU memory | Evidence |
+| --- | ---: | ---: | ---: | --- |
+| Shared RAM · UMA | — | — | — | Awaiting comparable runs |
+| Dedicated VRAM · Series X | — | — | — | Awaiting comparable runs |
+
+Rank runs by 1% low within matching hardware and settings. Keep different profiles and generated frames separate.
+
+### Roadmap
+
+- Measure available RAM, commit capacity and texture reloads on 16 GB UMA devices.
+- Compare Auto and 128 MiB texture retention on identical routes, including image quality checks.
+- Compare standard and Zen 3 frame times on the same PC and track regressions before release.
+
+## Source and credits
+
+**[Download the matching 0.7.5 source ZIP](https://github.com/borxR/Toddy/releases/download/v0.7.5/Toddy-source-0.7.5.zip)** for runtime commit `e7c6141b9e4d`. GitHub’s automatic source archives for the original tag contain older code. Use the named ZIP to inspect the release.
+
+<details>
+<summary>Build on Windows</summary>
+
+Install Git, Rust via rustup, Visual Studio C++ x64 Build Tools with the Windows SDK, DXC, Node.js 24, pnpm 11 and WebView2. Extract the source to a new directory. The packaging script requires a clean Git checkout. To build a local package from the extracted source, initialize the folder and commit the source first.
 
 ```powershell
-git clone https://github.com/borxR/Toddy.git
-cd Toddy
+git init
+git add .
+git commit -m "Import Toddy 0.7.5 source"
 .\scripts\check.ps1
 .\scripts\build-release.ps1 -SkipInstaller
 ```
 
-1. Extract the portable ZIP from `dist` to a separate writable directory. Keep `Toddy.exe`, `Toddy-Launcher.exe` and `shader-replace` together.
-2. For isolated launcher settings, create an empty `Toddy-portable.txt` beside the launcher before first use. Back up existing saves and settings.
-3. Open `Toddy-Launcher.exe`, select your game folder and install the required components under **Runtimes**. Prepare shaders before measuring gameplay.
-4. The launcher checks Toddy releases on GitHub. Automatic updates install the standard Windows build. To keep Zen 3 tuning, use the Zen 3 ZIP for each update.
+The local package uses your new commit ID. Compiler versions can affect shader hashes.
 
-See the [original Vodka guide](VODKA-README.md) for controller setup, troubleshooting and upstream credits. Its release downloads, benchmarks and support channels refer to Vodka.
+</details>
 
-## Trying Reflex 2 Frame Warp
+<img src="docs/toddy-logo.svg" alt="Toddy logo" width="42" align="left">
 
-Start with Frame Warp and frame generation off. On supported NVIDIA setups, place a compatible, signed `nvngx_latewarp.dll` in the `dlss` folder next to the executable. Open **F10 → Picture → Reflex 2 Frame Warp**. Leave TrueKeys off unless you use that input integration.
-
-Try a slow camera pan, then a quick turn. Change draw ahead and reach one at a time. Watch the edges of the screen and the HUD for smearing. Test DLSS frame generation separately before combining the two experimental paths. Frame Warp targets the apparent delay between input and camera movement. It does not increase the game simulation rate.
-
-## How to compare builds
-
-The combined source passed **1,349 Rust tests** across four suites and **83 launcher tests** on Windows. The release runtime and launcher both compiled. These checks establish build and test status. A controlled gameplay comparison with stock Vodka is still pending.
-
-For a repeatable comparison, use the same save, route, profile, resolution, driver and frame cap. Warm both shader caches and run the same route three times per build. Start with generated frames disabled.
-
-| Record | Include |
-| --- | --- |
-| System | CPU, GPU, VRAM, RAM, driver and Windows version |
-| Settings | Commit, Series X or S, resolution, upscaler, ray tracing, Frame Warp and frame generation |
-| Results | Median rendered FPS, 1% low FPS, 99th percentile frame time, peak VRAM and visible artifacts |
-
-Report generated display FPS separately. Include a short, redacted log excerpt with any [bug report](https://github.com/borxR/Toddy/issues).
-
-## License and credits
-
-Toddy is maintained by **borxR** under [GPL-3.0-or-later](LICENSE). Thanks to **skuza and the Vodka contributors**, the original compatibility layer authors, **tomk134** for Frame Warp Build 12, and everyone credited in the [upstream acknowledgements](VODKA-README.md#license-and-credits). Third-party notices remain in the source tree. Binary distributions must include access to the matching complete source, including build scripts, launcher code and shaders.
+Maintained by **borxR** under [GPL-3.0-or-later](LICENSE). Based on Vodka 0.7.5. Thanks to skuza, the Vodka contributors, the original compatibility layer authors and tomk134 for Frame Warp. See the [upstream acknowledgements](VODKA-README.md) and third-party notices. Toddy is independent of the game’s developer and publisher.
