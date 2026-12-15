@@ -165,7 +165,7 @@ impl Change<'_> {
         // overwritten or removed. Only discard bytes this update installed.
         let parent = self.dest.parent().context("Missing update directory")?;
         let holding = tempfile::Builder::new()
-            .prefix(".toddy-undo-")
+            .prefix(".vodka-undo-")
             .tempdir_in(parent)?;
         let path = holding.path().join("installed");
         move_to_vacant(&self.dest, &path)?;
@@ -250,7 +250,7 @@ fn retain_launcher(original: &Path, backups: &Path) -> Result<PathBuf> {
     } else {
         Some(
             tempfile::Builder::new()
-                .prefix(".toddy-restore-")
+                .prefix(".vodka-restore-")
                 .tempdir_in(parent)?,
         )
     };
@@ -458,7 +458,7 @@ pub(super) fn apply(
 ) -> Result<(Option<Vec<u8>>, bool)> {
     let mut journal = Journal {
         backups: tempfile::Builder::new()
-            .prefix(".toddy-restore-")
+            .prefix(".vodka-restore-")
             .tempdir_in(root)?,
         changed: Vec::new(),
         created: Vec::new(),
@@ -697,7 +697,7 @@ mod tests {
                 entry
                     .file_name()
                     .to_string_lossy()
-                    .starts_with(".toddy-restore-")
+                    .starts_with(".vodka-restore-")
             })
             .unwrap();
         assert!(

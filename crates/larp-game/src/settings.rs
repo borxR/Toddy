@@ -33,16 +33,11 @@ pub enum Target {
     /// The driver's low latency mode (`larp_gpu::reflex`): 0 off, 1 on,
     /// 2 on with boost.
     Reflex,
-    /// Native experimental Frame Warp & Async Reprojection (`larp_gpu::framewarp`):
-    /// 0 off (default), 1 auto (NVIDIA Reflex 2 / Native), 2 nvidia, 3 native, 4 async.
+    /// Experimental NVIDIA Reflex 2 Frame Warp: 0 off (default), 1 on.
     FrameWarp,
-    /// Frame Warp's draw ahead (`larp_gpu::framewarp::set_ahead`): the part of the turn foretold
-    /// that each frame is drawn ahead by, 0 (off) to 2.
-    FrameWarpAhead,
-    /// The most the warp turns a frame, in degrees (`frame_warp_reach`).
+    /// The most Frame Warp turns a frame, in degrees
+    /// (`larp_gpu::framewarp::set_reach`).
     FrameWarpReach,
-    /// Frame Warp's mouse read where truekeys reads it (`larp_hle::truekeys`).
-    FrameWarpTrueKeys,
     /// What answers the title's upscaler (`larp_gpu::dlss`): 0 the
     /// title's own, 1 DLSS, 2 FSR.
     Upscaler,
@@ -54,6 +49,12 @@ pub enum Target {
     Sharpener,
     /// DLSS Ray Reconstruction: 0 off, 1 on.
     RayReconstruction,
+    /// DLSS 5 neural rendering on the finished picture
+    /// (`larp_gpu::dlss::nr`, experimental): 0 off, 1 on.
+    NeuralRendering,
+    /// The size its model works at, each side as a part of the picture's
+    /// (`larp_gpu::dlss::nr::ask_scale`): 1, 0.75, 0.5 or 0.25.
+    NeuralRenderingScale,
     /// The pictures frame generation makes to each of the title's frames
     /// (`larp_gpu::dlssfg`): 0 none, 1 to 3.
     FrameGeneration,
@@ -87,6 +88,8 @@ pub enum Target {
     TrafficDensity,
     /// F9 performance overlay size relative to the monitor's text scale.
     PanelScale,
+    /// Live override of the launcher rain fix. Default follows LARP_RAIN_FIX.
+    RainFix,
 }
 
 impl Target {
@@ -100,12 +103,12 @@ impl Target {
             Target::UpscalerScale => Some("performance"),
             Target::Sharpening => Some("0.2"),
             Target::RayReconstruction => Some("off"),
+            Target::NeuralRendering => Some("off"),
+            Target::NeuralRenderingScale => Some("100%"),
             Target::Sharpener => Some("rcas"),
             Target::Reflex => Some("on"),
             Target::FrameWarp => Some("off"),
-            Target::FrameWarpAhead => Some("0.7"),
             Target::FrameWarpReach => Some("1.9"),
-            Target::FrameWarpTrueKeys => Some("off"),
             Target::FrameGeneration => Some("off"),
             Target::FrameGenerator => Some("DLSS where the card has it, else FSR"),
             Target::TextureDetail => Some("full"),
@@ -114,6 +117,7 @@ impl Target {
             Target::ScreenEffect(_) => Some("on"),
             Target::DisplayMode => Some("borderless"),
             Target::Hdr => Some("off"),
+            Target::RainFix => Some("launcher"),
             Target::DrawScale | Target::CrowdDensity | Target::TrafficDensity | Target::PanelScale => Some("100%"),
         }
     }
@@ -126,13 +130,13 @@ impl Target {
             Target::UpscalerScale
             | Target::Reflex
             | Target::FrameWarp
-            | Target::FrameWarpAhead
             | Target::FrameWarpReach
-            | Target::FrameWarpTrueKeys
             | Target::Upscaler
             | Target::Sharpening
             | Target::Sharpener
             | Target::RayReconstruction
+            | Target::NeuralRendering
+            | Target::NeuralRenderingScale
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
@@ -143,7 +147,8 @@ impl Target {
             | Target::Hdr
             | Target::CrowdDensity
             | Target::TrafficDensity
-            | Target::PanelScale => false,
+            | Target::PanelScale
+            | Target::RainFix => false,
         }
     }
 }
@@ -292,8 +297,8 @@ pub struct Setting {
 }
 
 impl Setting {
-    /// Parsed and preserved in settings.ini, never listed by either settings UI. None is now:
-    /// Reflex 2 Frame Warp was, and is listed in F10 with its other settings.
+    /// Omitted from F10 and its generated settings.ini template. The launcher can opt in.
+    /// None is now: Reflex 2 Frame Warp is listed in F10 with its reach.
     pub const fn ini_only(&self) -> bool {
         false
     }
@@ -524,12 +529,32 @@ pub const SETTINGS: &[Setting] = &[
         env: Some("LARP_RR"),
     },
     Setting {
+        key: "neural_rendering",
+        page: Page::Picture,
+        label: "Neural Rendering (DLSS 5)",
+        about: "Off by default. Native Windows + upscaler. Get Runtimes in System. RTX 50 uses NVIDIA-signed NGX. RTX 20/30/40 uses hash-pinned openNR.",
+        target: Target::NeuralRendering,
+        choices: &[c("off", 0.0), c("on", 1.0)],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "neural_rendering_scale",
+        page: Page::Picture,
+        label: "Neural Rendering resolution",
+        about: "Sets the model resolution. Lower settings reduce GPU work and fine detail. The display resolution stays the same.",
+        target: Target::NeuralRenderingScale,
+        choices: &[c("100%", 1.0), c("75%", 0.75), c("50%", 0.5), c("25%", 0.25)],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
         key: "frame_generation",
         page: Page::Picture,
         label: "Frame generation",
-        about: "Pictures generated between the title's frames: one to five to each (2x to 6x; DLSS is held to what the driver gives; FSR is 2x; XeSS is 2x on NVIDIA/AMD and up to 4x on Intel Arc). Needs DLSS, FSR or XeSS upscaling.",
+        about: "Pictures generated between the title's frames: one, two or three to each (2x to 4x; FSR is 2x; XeSS is 2x on NVIDIA/AMD and up to 4x on Intel Arc). Needs DLSS, FSR or XeSS upscaling.",
         target: Target::FrameGeneration,
-        choices: &[c("off", 0.0), c("2x", 1.0), c("3x", 2.0), c("4x", 3.0), c("5x", 4.0), c("6x", 5.0)],
+        choices: &[c("off", 0.0), c("2x", 1.0), c("3x", 2.0), c("4x", 3.0)],
         when: When::Now,
         env: Some("LARP_FRAME_GENERATION"),
     },
@@ -556,42 +581,22 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         key: "frame_warp",
         page: Page::Picture,
-        label: "Reflex 2 Frame Warp (Experimental)",
-        about: "Experimental NVIDIA Reflex 2 Frame Warp (requires nvngx_latewarp.dll in dlss/ or streamline/, RTX cards). Warps each HUDless 3D frame to your latest camera aim right before display while keeping the HUD unwarped. Works with frame generation. Off by default.",
+        label: "Reflex 2 Frame Warp",
+        about: "Experimental. Warps the 3D view to your aim. RTX, nvngx_latewarp.dll and an upscaler. Alone or with DLSS FG, not FSR/XeSS FG. Off by default.",
         target: Target::FrameWarp,
         choices: &[c("off", 0.0), c("on", 1.0)],
         when: When::Now,
         env: None,
     },
     Setting {
-        key: "frame_warp_ahead",
-        page: Page::Picture,
-        label: "Frame Warp draw ahead (Experimental)",
-        about: "With Reflex 2 Frame Warp on, each frame is drawn with the camera already turned towards where your input will be when the frame is shown, so the warp has less to make up. Higher is a stronger lead; off leaves the warp alone. 0.7 unless set.",
-        target: Target::FrameWarpAhead,
-        choices: &[c("off", 0.0), c("0.4", 0.4), c("0.7", 0.7), c("1.0", 1.0), c("1.5", 1.5), c("2.0", 2.0)],
-        when: When::Now,
-        env: Some("LARP_FRAME_WARP_AHEAD"),
-    },
-    Setting {
         key: "frame_warp_reach",
         page: Page::Picture,
-        label: "Frame Warp reach (Experimental)",
-        about: "The most Reflex 2 Frame Warp turns a frame, in degrees (less in third person, in vehicles and at low frame rates). Higher follows fast turns further and smears more at the screen's edges. 1.9 unless set.",
+        label: "Frame Warp reach",
+        about: "Degrees Frame Warp may turn a frame (less in 3rd person, vehicles, low FPS). Above 1.9 leaves NGX's cleanest kernel: more edge smear.",
         target: Target::FrameWarpReach,
         choices: &[c("1.0", 1.0), c("1.5", 1.5), c("1.9", 1.9), c("2.5", 2.5), c("3.0", 3.0), c("4.0", 4.0)],
         when: When::Now,
         env: Some("LARP_FRAME_WARP_MAX_DEG"),
-    },
-    Setting {
-        key: "frame_warp_truekeys",
-        page: Page::Picture,
-        label: "Frame Warp with truekeys (Experimental)",
-        about: "Only for players who use the truekeys keyboard and mouse mod (this host's own mouse mode is off with it). On: Reflex 2 Frame Warp follows the mouse that truekeys reads, and learns how far it turns the camera from the first second of turning. Leave off without truekeys. Off by default.",
-        target: Target::FrameWarpTrueKeys,
-        choices: &[c("off", 0.0), c("on", 1.0)],
-        when: When::Now,
-        env: Some("LARP_FRAME_WARP_TRUEKEYS"),
     },
     Setting {
         key: "texture_detail",
@@ -807,6 +812,16 @@ pub const SETTINGS: &[Setting] = &[
         env: None,
     },
     Setting {
+        key: "rain_fix",
+        page: Page::Picture,
+        label: "Rain Fix override (F10)",
+        about: "Default follows the launcher. On or Off overrides it immediately. Missions and cutscenes keep their own rain.",
+        target: Target::RainFix,
+        choices: SWITCH,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
         key: "panel_scale",
         page: Page::Picture,
         label: "Performance overlay size",
@@ -973,6 +988,28 @@ mod tests {
     }
 
     #[test]
+    fn neural_rendering_is_opt_in_and_defaults_to_full_resolution() {
+        assert_eq!(Target::NeuralRendering.layer_default(), Some("off"));
+        let def = SETTINGS.iter().find(|s| s.key == "neural_rendering_scale").unwrap();
+        assert_eq!(def.target, Target::NeuralRenderingScale);
+        assert_eq!(def.target.layer_default(), Some("100%"));
+        assert_eq!(def.choices, &[c("100%", 1.0), c("75%", 0.75), c("50%", 0.5), c("25%", 0.25)]);
+    }
+
+    #[test]
+    fn rain_fix_is_a_live_override_with_an_editable_default() {
+        let def = SETTINGS.iter().find(|s| s.key == "rain_fix").unwrap();
+        assert_eq!(def.page, Page::Picture);
+        assert_eq!(def.target, Target::RainFix);
+        assert_eq!(def.when, When::Now);
+        assert_eq!(def.choices, SWITCH);
+        assert_eq!(def.env, None, "the launcher must not lock the F10 switch");
+        assert_eq!(def.target.layer_default(), Some("launcher"));
+        assert!(!def.target.in_block() && !def.at_launch() && !def.ini_only());
+        assert!(def.label.len() < 32 && lines(def.about, 74) <= 2);
+    }
+
+    #[test]
     fn panel_scale_is_a_live_picture_setting() {
         let def = SETTINGS.iter().find(|s| s.key == "panel_scale").unwrap();
         assert_eq!(def.page, Page::Picture);
@@ -987,6 +1024,35 @@ mod tests {
             assert_eq!(choice.text, format!("{percent}%"));
             assert_eq!(choice.value, f64::from(percent) / 100.0);
         }
+    }
+
+    #[test]
+    fn frame_warp_is_a_live_f10_option_with_its_reach() {
+        let warp = SETTINGS.iter().find(|s| s.key == "frame_warp").unwrap();
+        assert_eq!(warp.page, Page::Picture);
+        assert_eq!(warp.target.layer_default(), Some("off"));
+        assert_eq!(warp.when, When::Now);
+        assert!(!warp.target.in_block() && !warp.at_launch() && !warp.ini_only());
+        // F10 draws the value at column 34 and two 74-column rows of help.
+        assert!(warp.label.len() < 32 && lines(warp.about, 74) <= 2, "{}", warp.about);
+        assert!(warp.about.starts_with("Experimental"));
+        for needed in ["RTX", "nvngx_latewarp.dll", "upscaler", "DLSS FG", "not FSR/XeSS", "Off by default"] {
+            assert!(warp.about.contains(needed), "{needed}");
+        }
+        let reach = SETTINGS.iter().find(|s| s.key == "frame_warp_reach").unwrap();
+        assert_eq!(reach.page, Page::Picture);
+        assert_eq!(reach.target, Target::FrameWarpReach);
+        assert_eq!(reach.target.layer_default(), Some("1.9"));
+        assert_eq!(reach.when, When::Now);
+        assert_eq!(reach.env, Some("LARP_FRAME_WARP_MAX_DEG"));
+        assert!(!reach.target.in_block() && !reach.at_launch() && !reach.ini_only());
+        assert!(reach.label.len() < 32 && lines(reach.about, 74) <= 2, "{}", reach.about);
+        let values: Vec<f64> = reach.choices.iter().map(|c| c.value).collect();
+        assert_eq!(values, [1.0, 1.5, 1.9, 2.5, 3.0, 4.0]);
+        for choice in reach.choices {
+            assert_eq!(choice.text.parse::<f64>().unwrap(), choice.value);
+        }
+        assert!(SETTINGS.iter().all(|s| !s.ini_only()));
     }
 
     #[test]

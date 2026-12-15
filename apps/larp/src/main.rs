@@ -13,6 +13,7 @@ mod inspect;
 mod mips;
 mod mods;
 mod pieces;
+mod rain;
 mod run;
 mod shader;
 mod subrender;
@@ -78,7 +79,7 @@ static BUILD_ID: &str = concat!("TODDY-BUILD-ID:", env!("VODKA_BUILD_ID"), ";");
 #[derive(Parser)]
 #[command(
     name = "Toddy",
-    version = "0.7.1",
+    version = "0.7.5",
     about = "Toddy — Run an Xbox Series title natively on Windows"
 )]
 struct Cli {

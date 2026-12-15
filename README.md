@@ -1,6 +1,6 @@
 # Toddy
 
-**An independent Windows x64 build of the Xbox Series compatibility layer, based on Vodka v0.7.1.**
+**An independent Windows x64 build of the Xbox Series compatibility layer, based on Vodka v0.7.5.**
 
 Toddy targets smoother frame delivery on the **Series X profile**. It reduces repeated CPU work in Direct3D 12 command recording, texture streaming and ray tracing while keeping the selected graphics profile intact. For players testing mouse responsiveness, it also includes experimental Reflex 2 Frame Warp controls.
 
@@ -8,7 +8,18 @@ Toddy targets smoother frame delivery on the **Series X profile**. It reduces re
 
 > **[Download Toddy for Windows](https://github.com/borxR/Toddy/releases/latest)** · Choose **Toddy-win64.zip** for standard x64 or **Toddy-Zen3.zip** for a Zen 3 CPU. Verify the download against **SHA256SUMS.txt** before extracting. Supply your own legally obtained game files. This repository contains no game data, saves or proprietary runtime DLLs. Toddy is independent of the game's developer and publisher.
 
+## Upgrading to 0.7.5
+
+Extract the complete build into its own folder, including the shader binding files under `shader-replace`. When moving from 0.7.1, keep your cache and run **Prepare Shaders** once for the VSH5 transition. A complete 0.7.2–0.7.4 VSH5 cache can be reused.
+
+- On an 8-core, 16-thread PC the mip, detile and texture reader pools each default to two workers. With 16 GiB RAM, DirectStorage defaults to four primary workers. Toddy keeps these bounds and avoids a second queue lookup for reads that fit the staging budget.
+- The ray-tracing path reuses barrier storage across a build batch while ordering overlapping result and scratch ranges. Texture uploads still use the page-offset copy fix.
+- Frame Warp Build 21 replaces the older draw-ahead and TrueKeys settings. To install the optional NVIDIA 310.7 component, use **System → Get Runtimes**.
+- For a Ryzen 7 5700X3D and RTX 3070 8 GB, start with the Zen 3 build, Series X profile and your existing resolution. This build makes no automatic reduction to texture quality or ray tracing. Check frame times and VRAM over the same route before changing settings.
+
 ## Performance vs Vodka v0.7.1
+
+**Historical measurements from 0.7.1.** These CPU timings do not measure the 0.7.5 update or gameplay FPS.
 
 On a **Ryzen 7 5700X3D**, the 128×128 linear detile at a 16-byte page offset took **17.446 µs before the fix and 1.294 µs after it** (92.6% less time). Both Toddy versions used the same memory addresses. This comparison isolates the slow case. The table below compares the fixed build with stock Vodka.
 
@@ -66,8 +77,8 @@ The starting point is [Vodka v0.7.1](https://github.com/skuza-oss/vodka/commit/0
 | Command recording | Reuses the cached Direct3D 12 command list interface for additional operations. | Avoids repeated interface queries when recording commands. |
 | Ray tracing | Keeps small address lists inline, speeds up ordered range searches and reads post-build requests once. | Cuts allocation and lookup work when preparing acceleration structures. |
 | Pipeline cache | Avoids redundant disk cache copies and reuses storage for quad history lookups. | Reduces copying and temporary strings during pipeline setup. |
-| Camera response | Extends Vodka's existing Frame Warp support with Build 12, adjustable draw ahead, reach and optional TrueKeys input. | Lets players tune camera response independently of rendered FPS. |
-| Launcher | Adds translations across 12 locales for the new controls and 5× / 6× frame generation labels. | Keeps settings readable across languages. Available ratios depend on hardware and runtime support. |
+| Camera response | Uses Build 21 with adjustable reach and live warp status. | Lets players tune camera response independently of rendered FPS. |
+| Launcher | Includes the 0.7.5 runtime installer and localized controls. | Keeps settings readable across languages. Available ratios depend on hardware and runtime support. |
 
 ## Build on Windows
 
@@ -91,13 +102,13 @@ See the [original Vodka guide](VODKA-README.md) for controller setup, troublesho
 
 ## Trying Reflex 2 Frame Warp
 
-Start with Frame Warp and frame generation off. On supported NVIDIA setups, place a compatible, signed `nvngx_latewarp.dll` in the `dlss` folder next to the executable. Open **F10 → Picture → Reflex 2 Frame Warp**. Leave TrueKeys off unless you use that input integration.
+Start with Frame Warp and frame generation off. On supported NVIDIA setups, place a compatible, signed `nvngx_latewarp.dll` in the `dlss` folder next to the executable. Open **F10 → Picture → Reflex 2 Frame Warp**.
 
-Try a slow camera pan, then a quick turn. Change draw ahead and reach one at a time. Watch the edges of the screen and the HUD for smearing. Test DLSS frame generation separately before combining the two experimental paths. Frame Warp targets the apparent delay between input and camera movement. It does not increase the game simulation rate.
+Try a slow camera pan, then a quick turn. Adjust reach in small steps. Watch the edges of the screen and the HUD for smearing. Test DLSS frame generation separately before combining the two experimental paths. Frame Warp targets the apparent delay between input and camera movement. It does not increase the game simulation rate.
 
 ## How to compare builds
 
-The combined source passed **1,349 Rust tests** across four suites and **83 launcher tests** on Windows. The release runtime and launcher both compiled. These checks establish build and test status. A controlled gameplay comparison with stock Vodka is still pending.
+The earlier 0.7.1 combined source passed **1,349 Rust tests** across four suites and **83 launcher tests** on Windows. The release runtime and launcher both compiled. These checks establish build and test status. A controlled gameplay comparison with stock Vodka is still pending.
 
 For a repeatable comparison, use the same save, route, profile, resolution, driver and frame cap. Warm both shader caches and run the same route three times per build. Start with generated frames disabled.
 
