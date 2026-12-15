@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="612" viewBox="0 0 960 612" role="img"><title>Pipeline history and scheduling</title>
+<rect x="0" y="0" width="960" height="612" rx="20" fill="#0a1526" opacity="1"/>
+<text x="35" y="47" font-family="Segoe UI,Arial,sans-serif" font-size="30" font-weight="600" fill="#faf6ef" >Pipeline history and scheduling</text>
+<text x="36" y="82" font-family="Segoe UI,Arial,sans-serif" font-size="20" font-weight="400" fill="#b8c7de" >Median CPU time   /   Lower is better</text>
+<rect x="558" y="64" width="16" height="16" rx="4" fill="#91a1ba" opacity="1"/>
+<text x="583" y="79" font-family="Segoe UI,Arial,sans-serif" font-size="19" font-weight="600" fill="#91a1ba" >Vodka 0.7.5</text>
+<rect x="753" y="64" width="16" height="16" rx="4" fill="#62efd4" opacity="1"/>
+<text x="778" y="79" font-family="Segoe UI,Arial,sans-serif" font-size="19" font-weight="600" fill="#62efd4" >Toddy 0.7.5</text>
+<rect x="35" y="107" width="890" height="1" rx="0" fill="#26364f" opacity="1"/>
+<text x="35" y="152" font-family="Segoe UI,Arial,sans-serif" font-size="21" font-weight="600" fill="#faf6ef" >100k history checks</text>
+<rect x="317" y="122" width="312.0" height="17" rx="3" fill="#91a1ba" opacity="1"/>
+<text x="651" y="137" font-family="Segoe UI,Arial,sans-serif" font-size="18" font-weight="600" fill="#91a1ba" >28.10 ms</text>
+<rect x="317" y="149" width="173.1104689646337" height="17" rx="3" fill="#62efd4" opacity="1"/>
+<text x="651" y="164" font-family="Segoe UI,Arial,sans-serif" font-size="18" font-weight="600" fill="#62efd4" >15.59 ms</text>
+<text x="919" y="153" font-family="Segoe UI,Arial,sans-serif" font-size="23" font-weight="700" fill="#62efd4" text-anchor="end">-44.5%</text>
+<rect x="35" y="185" width="890" height="1" rx="0" fill="#26364f" opacity="1"/>
+<text x="35" y="230" font-family="Segoe UI,Arial,sans-serif" font-size="21" font-weight="600" fill="#faf6ef" >100k key calculations</text>
+<rect x="317" y="200" width="312.0" height="17" rx="3" fill="#91a1ba" opacity="1"/>
+<text x="651" y="215" font-family="Segoe UI,Arial,sans-serif" font-size="18" font-weight="600" fill="#91a1ba" >22.56 ms</text>
+<rect x="317" y="227" width="310.4970252405844" height="17" rx="3" fill="#62efd4" opacity="1"/>
+<text x="651" y="242" font-family="Segoe UI,Arial,sans-serif" font-size="18" font-weight="600" fill="#62efd4" >22.46 ms</text>
+<text x="919" y="231" font-family="Segoe UI,Arial,sans-serif" font-size="23" font-weight="700" fill="#62efd4" text-anchor="end">-0.5%</text>
+<rect x="35" y="263" width="890" height="1" rx="0" fill="#26364f" opacity="1"/>
+<text x="35" y="308" font-family="Segoe UI,Arial,sans-serif" font-size="21" font-weight="600" fill="#faf6ef" >1 queue • synthetic</text>
+<rect x="317" y="278" width="312.0" height="17" rx="3" fill="#91a1ba" opacity="1"/>
+<text x="651" y="293" font-family="Segoe UI,Arial,sans-serif" font-size="18" font-weight="600" fill="#91a1ba" >77.5 ns</text>
+<rect x="317" y="305" width="258.33281316498795" height="17" rx="3" fill="#62efd4" opacity="1"/>
+<text x="651" y="320" font-family="Segoe UI,Arial,sans-serif" font-size="18" font-weight="600" fill="#62efd4" >64.2 ns</text>
+<text x="919" y="309" font-family="Segoe UI,Arial,sans-serif" font-size="23" font-weight="700" fill="#62efd4" text-anchor="end">-17.2%</text>
+<rect x="35" y="341" width="890" height="1" rx="0" fill="#26364f" opacity="1"/>
+<text x="35" y="386" font-family="Segoe UI,Arial,sans-serif" font-size="21" font-weight="600" fill="#faf6ef" >2 queues • synthetic</text>
+<rect x="317" y="356" width="312.0" height="17" rx="3" fill="#91a1ba" opacity="1"/>
+<text x="651" y="371" font-family="Segoe UI,Arial,sans-serif" font-size="18" font-weight="600" fill="#91a1ba" >90.2 ns</text>
+<rect x="317" y="383" width="268.7992812259091" height="17" rx="3" fill="#62efd4" opacity="1"/>
+<text x="651" y="398" font-family="Segoe UI,Arial,sans-serif" font-size="18" font-weight="600" fill="#62efd4" >77.7 ns</text>
+<text x="919" y="387" font-family="Segoe UI,Arial,sans-serif" font-size="23" font-weight="700" fill="#62efd4" text-anchor="end">-13.8%</text>
+<rect x="35" y="419" width="890" height="1" rx="0" fill="#26364f" opacity="1"/>
+<text x="35" y="464" font-family="Segoe UI,Arial,sans-serif" font-size="21" font-weight="600" fill="#faf6ef" >4 queues • synthetic</text>
+<rect x="317" y="434" width="312.0" height="17" rx="3" fill="#91a1ba" opacity="1"/>
+<text x="651" y="449" font-family="Segoe UI,Arial,sans-serif" font-size="18" font-weight="600" fill="#91a1ba" >112.8 ns</text>
+<rect x="317" y="461" width="275.14889844408" height="17" rx="3" fill="#62efd4" opacity="1"/>
+<text x="651" y="476" font-family="Segoe UI,Arial,sans-serif" font-size="18" font-weight="600" fill="#62efd4" >99.5 ns</text>
+<text x="919" y="465" font-family="Segoe UI,Arial,sans-serif" font-size="23" font-weight="700" fill="#62efd4" text-anchor="end">-11.8%</text>
+<rect x="35" y="497" width="890" height="1" rx="0" fill="#26364f" opacity="1"/>
+<text x="35" y="542" font-family="Segoe UI,Arial,sans-serif" font-size="21" font-weight="600" fill="#faf6ef" >8 queues • synthetic</text>
+<rect x="317" y="512" width="312.0" height="17" rx="3" fill="#91a1ba" opacity="1"/>
+<text x="651" y="527" font-family="Segoe UI,Arial,sans-serif" font-size="18" font-weight="600" fill="#91a1ba" >159.0 ns</text>
+<rect x="317" y="539" width="278.2307752798739" height="17" rx="3" fill="#62efd4" opacity="1"/>
+<text x="651" y="554" font-family="Segoe UI,Arial,sans-serif" font-size="18" font-weight="600" fill="#62efd4" >141.8 ns</text>
+<text x="919" y="543" font-family="Segoe UI,Arial,sans-serif" font-size="23" font-weight="700" fill="#62efd4" text-anchor="end">-10.8%</text>
+<text x="35" y="598" font-family="Segoe UI,Arial,sans-serif" font-size="17" font-weight="400" fill="#b8c7de" >Each row uses its own scale. Percentages show the change in time per operation.</text>
+
+</svg>

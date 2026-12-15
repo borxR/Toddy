@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240" role="img"><title>Toddy</title>
+<defs><linearGradient id="brand" x2="0.3" y2="1"><stop offset="0.000" stop-color="#ffde85"/><stop offset="0.500" stop-color="#ff946e"/><stop offset="1.000" stop-color="#f35b89"/></linearGradient></defs><rect x="0" y="0" width="240" height="240" rx="53" fill="#0a1526" opacity="1"/>
+<g transform="translate(32 55)"><g transform="translate(31 0) skewX(-16)"><path d="M0 0H145L127 26H0ZM53 34H90V109L53 137Z" fill="url(#brand)"/>
+<path d="M0 34H45V45H0ZM15 52H45V63H15ZM98 34H121L113 45H98Z" fill="#62efd4"/>
+</g></g>
+</svg>
